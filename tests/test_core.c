@@ -24,6 +24,10 @@ static void test_set(void)
     CHECK_STR(ngnet_get("master"), "https://a.example https://b.example");
     CHECK(ngnet_set("webrtc_port", "40001") == 0);
     CHECK_STR(ngnet_get("webrtc_port"), "40001");
+    CHECK_STR(ngnet_get("webrtc"), "1");
+    CHECK(ngnet_set("webrtc", "0") == 0);
+    CHECK_STR(ngnet_get("webrtc"), "0");
+    CHECK(ngnet_set("webrtc", "1") == 0);
     CHECK(ngnet_set("max_players", "16") == 0);
     CHECK(ngnet_eff_max_players() == 16);
     /* the environment wins */
