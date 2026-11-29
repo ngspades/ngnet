@@ -50,8 +50,10 @@ int ngnet_list_url(const char* master, char* out, size_t size);
    not a list. Needs no network: a browser feeds it what its own fetch() got. */
 int ngnet_list_parse(const char* json, size_t length, const char* master, ngnet_list_cb cb, void* user);
 
-#ifndef __EMSCRIPTEN__
-/* blocking GET of one master's list (call from a thread of your own); rows or -1 */
+#if !defined(__EMSCRIPTEN__) && !defined(NGNET_NO_HTTP)
+/* needs libcurl (not with NGNET_NO_HTTP: a program that fetches the lists itself, a phone or a console
+   with no libcurl, and only calls ngnet_list_parse)
+   blocking GET of one master's list (call from a thread of your own); rows or -1 */
 int ngnet_list_fetch(const char* master, ngnet_list_cb cb, void* user);
 
 /* the same for several masters at once, without blocking: libcurl runs on worker threads */

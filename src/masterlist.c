@@ -86,7 +86,7 @@ int ngnet_list_parse(const char* json, size_t length, const char* master, ngnet_
 	return rows;
 }
 
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(NGNET_NO_HTTP)
 
 int ngnet_list_fetch(const char* master, ngnet_list_cb cb, void* user)
 {

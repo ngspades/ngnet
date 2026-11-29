@@ -14,6 +14,9 @@
 #   NGNET_WITH_MASTER   the master server client (libcurl, OpenSSL)
 #   NGNET_WITH_SHIM     the ENet shim (include/ngnet/enet.h)
 #   NGNET_WITH_CLIENT   the client's transport_* driver, server list reader
+#   NGNET_WITH_HTTP     libcurl (src/httpc.c): the desktop WebRTC join's signalling and the list fetch. Off: a build
+#                       with no libcurl (a phone, a console) that fetches the lists itself and calls
+#                       ngnet_list_parse; it cannot carry NGNET_WITH_WEBRTC
 #   NGNET_ENET_HEADER_NAME   "enet/enet.h" (default) or "enet6/enet.h"
 #
 # Outputs:
@@ -27,7 +30,7 @@ get_filename_component(NGNET_DIR "${CMAKE_CURRENT_LIST_DIR}" ABSOLUTE)
 set(NGNET_INCLUDE_DIR "${NGNET_DIR}/include")
 set(NGNET_PRIVATE_INCLUDE_DIR "${NGNET_DIR}/src")
 set(NGNET_BROWSER_JS "${NGNET_DIR}/web/ngnet_web.js")
-foreach(_f WEBRTC MASTER SHIM CLIENT)
+foreach(_f WEBRTC MASTER SHIM CLIENT HTTP)
     if(NOT DEFINED NGNET_WITH_${_f})
         set(NGNET_WITH_${_f} ON)
     endif()
@@ -51,13 +54,20 @@ endif()
 
 find_package(Threads REQUIRED)
 list(APPEND NGNET_LIBRARIES Threads::Threads)
-if(NGNET_WITH_MASTER OR NGNET_WITH_CLIENT)
+if(NGNET_WITH_MASTER OR (NGNET_WITH_CLIENT AND NGNET_WITH_WEBRTC))
+    set(NGNET_WITH_HTTP ON) # the master client and the WebRTC join's offer POST need libcurl
+endif()
+if(NGNET_WITH_HTTP AND (NGNET_WITH_MASTER OR NGNET_WITH_CLIENT))
     find_package(CURL REQUIRED)
     list(APPEND NGNET_SOURCES ${NGNET_DIR}/src/httpc.c)
     list(APPEND NGNET_LIBRARIES CURL::libcurl)
+else()
+    list(APPEND NGNET_DEFINITIONS NGNET_NO_HTTP)
 endif()
-find_package(OpenSSL REQUIRED)
-list(APPEND NGNET_LIBRARIES OpenSSL::Crypto)
+if(NGNET_WITH_MASTER OR NGNET_WITH_WEBRTC)
+    find_package(OpenSSL REQUIRED)
+    list(APPEND NGNET_LIBRARIES OpenSSL::Crypto)
+endif()
 if(NGNET_WITH_MASTER)
     list(APPEND NGNET_SOURCES ${NGNET_DIR}/src/master.c ${NGNET_DIR}/src/sign.c)
 else()
