@@ -67,6 +67,8 @@ typedef struct ngnet_cfg
 {
     int      off;
     int      webrtc_off;  /* "webrtc" = 0: no browsers, the announce stays */
+    int      webrtc_on;   /* "webrtc" = 1 said explicitly: the ENet shim only acts then (opt-in) */
+    int      ipv6;        /* "ipv6" = 1: browsers and the announce over IPv6 too; default IPv4 only */
     int      webrtc_port; /* 0: game port + 1 */
     int      port;        /* 0: from the server start */
     int      n_masters;

@@ -23,8 +23,31 @@ static int pump_server(ENetHost* server, ENetEvent* ev, int timeout)
     return enet_host_service(server, ev, (enet_uint32) timeout);
 }
 
+/* opt-in: a host made through the shim without webrtc = 1 is plain ENet */
+static void test_idle(void)
+{
+    ngnet_set("master", "-");
+    ENetAddress addr;
+    addr.host = ENET_HOST_ANY;
+    addr.port = PORT;
+    ENetHost* server = enet_host_create(&addr, 8, 1, 0, 0);
+    CHECK(server != NULL);
+    ENetEvent ev;
+    CHECK(enet_host_service(server, &ev, 0) == 0);
+    CHECK(!ngnet_server_running());
+    CHECK(server->intercept == NULL);
+    enet_host_destroy(server);
+}
+
+static char last_event[512];
+static void on_event(const char* name, const char* fields)
+{
+    snprintf(last_event, sizeof last_event, "%s %s", name, fields);
+}
+
 static void test_server(void)
 {
+    ngnet_set("webrtc", "1");           /* the opt-in */
     ngnet_set("master", "-");           /* no master in this test */
     ngnet_set("webrtc_port", "41891");
     ngnet_set("name", "Shim test");
@@ -116,6 +139,26 @@ static void test_server(void)
     }
     CHECK(got);
 
+    /* one packet to several peers, freed by the program when referenceCount is 0 (LSD's send loop):
+       the browser holds a reference until the next service, as an ENet peer does */
+    conn_t*   bcm = ngnet_rtc_test_peer("203.0.113.10", 0);
+    CHECK(pump_server(server, &ev, 100) > 0 && ev.type == ENET_EVENT_TYPE_CONNECT);
+    ENetPeer* bm  = ev.peer;
+    p = enet_packet_create("multi", 5, ENET_PACKET_FLAG_RELIABLE);
+    CHECK(enet_peer_send(bpeer, 0, p) == 0);
+    CHECK(enet_peer_send(bm, 0, p) == 0);
+    CHECK(p->referenceCount > 0); /* the program must not free it now */
+    CHECK(ngnet_rtc_test_sent(bc, out, sizeof out, &channel, &text) == 5);
+    CHECK(ngnet_rtc_test_sent(bcm, out, sizeof out, &channel, &text) == 5 && !memcmp(out, "multi", 5));
+    pump_server(server, &ev, 0); /* released here (ASan: no leak, no double free) */
+    enet_peer_disconnect_now(bm, 0);
+
+    /* IPv4 only by default: an IPv6 browser's offer is refused */
+    ngnet_set_event(on_event);
+    ngnet_rtc_offer(-1, 6, "o-v6", "v=0", "2001:db8::1");
+    CHECK(strstr(last_event, "IPv4 players only") != NULL);
+    ngnet_set_event(NULL);
+
     /* the live player count counts both */
     CHECK(ngnet_eff_players() == 2);
 
@@ -161,6 +204,7 @@ static void test_server(void)
 int main(void)
 {
     enet_initialize();
+    test_idle();
     test_server();
     DONE();
 }

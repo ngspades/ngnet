@@ -37,6 +37,37 @@ static int       wake_fd[2] = {-1, -1};
 static ENetPeer* sniff_peers[8];
 static int       need_start;
 static uint16_t  attach_port;
+/* packets sent to browsers only: ENet keeps a packet alive while a peer
+   holds it, so a program that sends one packet to several peers and frees
+   it when referenceCount is 0 must not see it freed under its feet. The
+   data is copied at once; the reference is dropped at the next service. */
+static ENetPacket** held;
+static size_t       held_n, held_cap;
+
+static void hold(ENetPacket* packet)
+{
+    if (held_n == held_cap) {
+        size_t       cap = held_cap ? held_cap * 2 : 64;
+        ENetPacket** h   = realloc(held, cap * sizeof *h);
+        if (h == NULL) {
+            return; /* not held: the program frees it, as ENet with no peer */
+        }
+        held     = h;
+        held_cap = cap;
+    }
+    packet->referenceCount++;
+    held[held_n++] = packet;
+}
+
+static void release_held(void)
+{
+    for (size_t i = 0; i < held_n; i++) {
+        if (--held[i]->referenceCount == 0) {
+            enet_packet_destroy(held[i]);
+        }
+    }
+    held_n = 0;
+}
 
 /* ---- the browser peers ---- */
 
@@ -278,20 +309,11 @@ int ngnet_attach(ENetHost* host)
     if (enet_socket_get_address(host->socket, &addr) != 0) {
         return -1;
     }
-    attached = host;
-    if (host->intercept == NULL) {
-        host->intercept = ngnet_intercept;
-    }
-    ngnet_players_hook(players_hook);
-    if (pipe(wake_fd) == 0) {
-        for (int i = 0; i < 2; i++) {
-            fcntl(wake_fd[i], F_SETFL, fcntl(wake_fd[i], F_GETFL) | O_NONBLOCK);
-        }
-        rtcw_set_wake(wake);
-    }
-    /* the server starts on the first service call, not here: a program that
+    /* nothing is touched here, and nothing at all unless the program opts in:
+       the decision is made on the first service call, so a program that
        configures the library after it made its host (a Lua config file read
        once the host is up) is still in time */
+    attached    = host;
     attach_port = addr.port;
     need_start  = 1;
     return 0;
@@ -303,6 +325,29 @@ static void ensure_started(void)
         return;
     }
     need_start = 0;
+    ngnet_cfg_t* cfg = ngnet_config();
+    if (!cfg->webrtc_on || cfg->off) {
+        /* opt-in: without webrtc = 1 the shim is plain ENet (no thread, no
+           socket, no announce, no intercept) */
+        ngnet_info("idle (ngnet_set(\"webrtc\", \"1\") or NGNET_WEBRTC=1 takes browser players)");
+        attached = NULL;
+        return;
+    }
+#ifndef NGNET_ENET6
+    if (cfg->ipv6) {
+        ngnet_warn("ngnet: ipv6 = 1 with an IPv4 ENet: IPv6 browsers get peer->address 0.0.0.0");
+    }
+#endif
+    if (attached->intercept == NULL) {
+        attached->intercept = ngnet_intercept;
+    }
+    ngnet_players_hook(players_hook);
+    if (pipe(wake_fd) == 0) {
+        for (int i = 0; i < 2; i++) {
+            fcntl(wake_fd[i], F_SETFL, fcntl(wake_fd[i], F_GETFL) | O_NONBLOCK);
+        }
+        rtcw_set_wake(wake);
+    }
     /* a classic announce, if the program makes one, is seen within seconds: the first announce waits for it */
     if (!ngnet_config()->name[0]) {
         ngnet_master_hold(3000);
@@ -316,6 +361,10 @@ void ngnet_detach(ENetHost* host)
         return;
     }
     need_start = 0;
+    release_held();
+    if (host->intercept == ngnet_intercept) {
+        host->intercept = NULL;
+    }
     ngnet_server_stop();
     rtcw_set_wake(NULL);
     for (int i = 0; i < 2; i++) {
@@ -449,10 +498,8 @@ int ngnet_peer_send(ENetPeer* peer, enet_uint8 channelID, ENetPacket* packet)
         if (browser_send(peer, packet) != 0) {
             return -1;
         }
-        /* ENet owns the packet from here: freed once nothing references it */
-        if (packet->referenceCount == 0) {
-            enet_packet_destroy(packet);
-        }
+        /* as ENet: the peer holds a reference until the next service */
+        hold(packet);
         return 0;
     }
     if (is_sniffed(peer)) {
@@ -482,6 +529,9 @@ void ngnet_host_broadcast(ENetHost* host, enet_uint8 channelID, ENetPacket* pack
 
 void ngnet_host_flush(ENetHost* host)
 {
+    if (host == attached) {
+        release_held();
+    }
     enet_host_flush(host);
 }
 
@@ -616,6 +666,9 @@ int ngnet_host_check_events(ENetHost* host, ENetEvent* event)
 {
     if (host == attached) {
         ensure_started();
+    }
+    if (host == attached) {
+        release_held();
         reap();
         if (pop_event(event)) {
             return 1;
@@ -631,6 +684,10 @@ int ngnet_host_service(ENetHost* host, ENetEvent* event, enet_uint32 timeout)
     }
     uint64_t until = ngnet_now_ns() + (uint64_t) timeout * 1000000ULL;
     ensure_started();
+    if (host != attached) { /* not opted in */
+        return enet_host_service(host, event, timeout);
+    }
+    release_held();
     for (;;) {
         ngnet_service();
         refresh_rtt();

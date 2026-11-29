@@ -70,7 +70,8 @@ int ngnet_set(const char* key, const char* value);   /* 0 ok, -1 unknown key */
 | key | default | |
 | --- | --- | --- |
 | `off` | | `1`: the library does nothing |
-| `webrtc` | `1` | `0`: no browsers (no WebRTC port, no offers); the server still announces and answers HELLOINFO |
+| `webrtc` | shim: off; native API: `1` | **the shim's opt-in**: without `webrtc=1` a program built with `-include ngnet/enet.h` is plain ENet (no thread, no socket, no announce, no intercept). `0`: no browsers (no WebRTC port, no offers); the server still announces and answers HELLOINFO |
+| `ipv6` | `0` | `1`: browsers that reach the master over IPv6 are taken and the announce goes over IPv6 too. Default IPv4 only: an IPv6 browser's offer is refused with "this server takes IPv4 players only". With a classic (IPv4) ENet an IPv6 browser's `peer->address` is `0.0.0.0`, so leave it off there |
 | `webrtc_port` | game port + 1 | UDP port of every browser |
 | `master` | `https://master.shootanddestroy.obex.pw` | a master URL; repeatable (several masters at once); the first call replaces the default; `-` or empty: none |
 | `stun` | `stun:stun.l.google.com:19302` | comma separated |
@@ -191,21 +192,26 @@ LSD (pyspades derived, POSIX Makefile, Lua config) gets browser players and a si
 +	ngnet_lua_open(l);
 ```
 
-Optionally, in `config.lua`:
+The shim does nothing until the operator opts in, in `config.lua`:
 
 ```lua
+ngnet_set("webrtc", "1")                                   -- the opt-in: browsers, signed announce
 ngnet_set("master", "https://master.shootanddestroy.obex.pw")
 ngnet_set("webrtc_port", 32888)
 ```
 
-Nothing else: its `enet_host_create(addr, ...)` becomes the attached game host, its masterlist host (created with
+or with no file change at all: `NGNET_WEBRTC=1 ./server`. Without it the server runs as before (one thread, its own
+sockets, its classic announce only). Then: its `enet_host_create(addr, ...)` becomes the attached game host, its masterlist host (created with
 `NULL`) is sniffed for the name, mode, map and player count, its `peer->data`, `peer->address`,
 `peer->roundTripTime`, `enet_peer_send`, `enet_host_broadcast`, `enet_peer_disconnect(_now)` and
 `enet_peer_reset` calls work on browser peers as on UDP ones. LSD installs its own `host->intercept` (it answers
 `HELLO` and `HELLOLAN`), so it keeps it; to answer the master's `HELLOINFO` probe as well, end its intercept with
 `return ngnet_intercept(host, event);` (the master falls back to probing over ENet when HELLOINFO is not
-answered). The whole of LSD was not compiled against the shim here (its `libpvx2` submodule is missing); its
-`masterlist.c`, which carries the classic announce, was.
+answered). The whole of LSD was built against the shim and
+run on macOS with a local master: idle without the opt-in, and with `NGNET_WEBRTC=1` a real WebRTC client joined
+with connect data 3 and received the map. **LSD's Linux sandbox** (seccomp without `clone`/`pipe`, `pivot_root`
+without `/etc/ssl`) kills the process once the library starts threads: an opted-in LSD on Linux has to be built with
+`-DWITHOUT_SECCOMP -DWITHOUT_UNSHARE` until its sandbox allows them.
 
 ## Documentation
 

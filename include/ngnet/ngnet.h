@@ -34,7 +34,13 @@ extern "C" {
  * Keys (each also read from the environment as NGNET_<KEY upper case>, which
  * wins over ngnet_set):
  *   off            "1": the library does nothing (no WebRTC, no announce)
- *   webrtc         "0": no browsers (no WebRTC port); the announce to the masters stays. Default on
+ *   webrtc         "1": the opt-in of the ENet shim (ngnet/enet.h): without it a program compiled
+ *                  with the shim is plain ENet (no thread, no socket, no announce, no intercept).
+ *                  "0": no browsers (no WebRTC port); the announce stays. The native API
+ *                  (ngnet_server_start) is on unless "0": calling it is the opt-in
+ *   ipv6           "1": browsers that reach the master over IPv6 are taken and the announce goes
+ *                  over IPv6 too. Default IPv4 only: an IPv6 browser's offer is refused
+ *                  ("this server takes IPv4 players only")
  *   webrtc_port    UDP port of every browser (ICE UDP mux); default game port + 1
  *   master         URL of a master server; repeatable (each call adds one,
  *                  the first replaces the default); "" or "-" lists on none.

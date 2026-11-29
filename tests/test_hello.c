@@ -45,6 +45,7 @@ static int udp_query(const char* word, size_t pad_to, char* reply, size_t size, 
 int main(void)
 {
     enet_initialize();
+    ngnet_set("webrtc", "1"); /* the opt-in */
     ngnet_set("master", "-");
     ngnet_set("webrtc_port", "41911");
     ngnet_set("key_file", "/tmp/ngnet-hello-test.key");

@@ -5,6 +5,11 @@
 
 #include "internal.h"
 
+#if !defined(NGNET_NO_WEBRTC) || !defined(NGNET_NO_MASTER)
+#include <openssl/crypto.h>
+#define NGNET_OPENSSL 1
+#endif
+
 static int running;
 
 int ngnet_server_running(void)
@@ -27,6 +32,12 @@ int ngnet_server_start(uint16_t game_port, const ngnet_server_events_t* events)
     if (c->port > 0) {
         game_port = (uint16_t) c->port;
     }
+#ifdef NGNET_OPENSSL
+    /* OpenSSL's own atexit cleanup would run before a program's atexit that
+       stops the library (LSD's), and the signed leave would fail: the
+       library's first OpenSSL call keeps it alive until the process ends */
+    OPENSSL_init_crypto(OPENSSL_INIT_NO_ATEXIT, NULL);
+#endif
     int rtc = ngnet_rtc_start(game_port, events != NULL ? events : &none);
     ngnet_master_start(game_port);
     running = 1;

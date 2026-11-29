@@ -40,6 +40,7 @@ int main(int argc, char** argv)
     const char* enet_port = getenv("NGNET_MASTER_ENET_PORT") ? getenv("NGNET_MASTER_ENET_PORT") : "48886";
     /* the program's own code: ENet only */
     enet_initialize();
+    ngnet_set("webrtc", "1"); /* the opt-in */
     ngnet_set("master", master); /* "ngnet_set(...) lines in config.lua" */
     ngnet_set("bind", "127.0.0.1");
     ngnet_set("stun", "");

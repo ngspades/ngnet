@@ -394,6 +394,8 @@ void ngnet_rtc_offer(int master, int family, const char* offer_id, const char* s
     }
     if (rtc_port == 0) {
         why = "this server takes no browsers now";
+    } else if (!v4 && !ngnet_config()->ipv6) {
+        why = "this server takes IPv4 players only";
     } else if (ev.offer != NULL && ev.offer(ev.user, ip, &why) != 0) {
         if (why == NULL) {
             why = "refused";

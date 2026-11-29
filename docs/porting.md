@@ -44,6 +44,7 @@ Old symbol on the left, new one on the right. "stays" means the code is the game
 | `webrtc_count_from` | `ngnet_server_count_from` |
 | the `[master] enabled=false`, `SP_MASTER=0`, `listen_private && !join_code`, 0.75 profile with a join code | the game decides not to call `ngnet_server_start`, or `ngnet_set("off", "1")` |
 | `[webrtc] enabled` / `SP_WEBRTC_ENABLED`, `server->join_code` forcing it on | the game decides whether to call `ngnet_server_start` |
+| IPv6 browsers taken, announce over IPv6 | `ngnet_set("ipv6", "1")`: the library is IPv4 only by default |
 | `LOG_*` of the library | `ngnet_set_log(fn)` (`ngnet/host.h`): levels `NGNET_LOG_INFO/WARN/ERROR` |
 | `evt_log(NULL, "webrtc"/"master", ...)` | `ngnet_set_event(fn)`: `fn("webrtc", "action=offer ...")`; the field text is the same |
 

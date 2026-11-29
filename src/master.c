@@ -323,6 +323,13 @@ void ngnet_master_start(uint16_t game_port)
                 m->families = 1;
             }
         }
+        if (!c->ipv6) {
+            m->families &= 1; /* IPv4 only unless ipv6 = 1 */
+            if (m->families == 0) {
+                ngnet_warn("master: %s is IPv6 only and ipv6 is off: skipped", m->url);
+                continue;
+            }
+        }
         M.n++;
     }
     if (M.n == 0) {
