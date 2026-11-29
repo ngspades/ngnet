@@ -215,6 +215,7 @@ without `/etc/ssl`) kills the process once the library starts threads: an opted-
 
 ## Documentation
 
+- **The manual**: <https://ngspades.github.io/ngnet/> (HTML and PDF), made from this file and `docs/` by `manual/` (`make -C manual site pdf`; `make -C manual publish` pushes it to the `gh-pages` branch).
 - [`docs/wire.md`](docs/wire.md): the DataChannel wire (labels, control lines, limits).
 - [`docs/master.md`](docs/master.md): how the library uses the master's API.
 - [`docs/porting.md`](docs/porting.md): old server and client symbols to the new ones.
