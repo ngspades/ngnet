@@ -34,6 +34,7 @@ extern "C" {
  * Keys (each also read from the environment as NGNET_<KEY upper case>, which
  * wins over ngnet_set):
  *   off            "1": the library does nothing (no WebRTC, no announce)
+ *   webrtc         "0": no browsers (no WebRTC port); the announce to the masters stays. Default on
  *   webrtc_port    UDP port of every browser (ICE UDP mux); default game port + 1
  *   master         URL of a master server; repeatable (each call adds one,
  *                  the first replaces the default); "" or "-" lists on none.

@@ -262,6 +262,10 @@ int ngnet_rtc_start(uint16_t game_port, const ngnet_server_events_t* events)
 {
     ev           = *events;
     ngnet_cfg_t* c = ngnet_config();
+    if (c->webrtc_off) {
+        ngnet_info("webrtc: off (webrtc = 0): the server takes native players only");
+        return 0;
+    }
     long port    = c->webrtc_port > 0 ? c->webrtc_port : (long) game_port + 1;
     if (port <= 0 || port > 65535) {
         ngnet_warn("webrtc: port %ld is not a port: no browser can join", port);

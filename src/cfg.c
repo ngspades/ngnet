@@ -168,7 +168,7 @@ static void masters_list(const char* text)
     }
 }
 
-static const char* const keys[] = {"off", "webrtc_port", "master", "stun", "turn", "turn_username",
+static const char* const keys[] = {"off", "webrtc", "webrtc_port", "master", "stun", "turn", "turn_username",
                                    "turn_credential", "name", "map", "mode", "protocol", "max_players", "country",
                                    "key_file", "cert_file", "port", "join_code", "unlisted", "bind", NULL};
 
@@ -176,6 +176,8 @@ static int apply(const char* key, const char* value, int from_env)
 {
     if (!strcmp(key, "off")) {
         g.off = atoi(value) != 0 || !strcmp(value, "true");
+    } else if (!strcmp(key, "webrtc")) {
+        g.webrtc_off = atoi(value) == 0 && strcmp(value, "true") != 0 && strcmp(value, "on") != 0;
     } else if (!strcmp(key, "webrtc_port")) {
         g.webrtc_port = atoi(value);
     } else if (!strcmp(key, "port")) {
@@ -286,6 +288,9 @@ const char* ngnet_get(const char* key)
     }
     if (!strcmp(key, "off")) {
         return c->off ? "1" : "0";
+    }
+    if (!strcmp(key, "webrtc")) {
+        return c->webrtc_off ? "0" : "1";
     }
     if (!strcmp(key, "webrtc_port") || !strcmp(key, "port") || !strcmp(key, "max_players") ||
         !strcmp(key, "unlisted"))

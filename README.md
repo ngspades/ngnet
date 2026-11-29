@@ -70,6 +70,7 @@ int ngnet_set(const char* key, const char* value);   /* 0 ok, -1 unknown key */
 | key | default | |
 | --- | --- | --- |
 | `off` | | `1`: the library does nothing |
+| `webrtc` | `1` | `0`: no browsers (no WebRTC port, no offers); the server still announces and answers HELLOINFO |
 | `webrtc_port` | game port + 1 | UDP port of every browser |
 | `master` | `https://master.shootanddestroy.obex.pw` | a master URL; repeatable (several masters at once); the first call replaces the default; `-` or empty: none |
 | `stun` | `stun:stun.l.google.com:19302` | comma separated |

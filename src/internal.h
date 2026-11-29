@@ -55,6 +55,8 @@ void     ngnet_sleep_ms(unsigned ms);
 /* ---- the configuration ---- */
 #define NGNET_MAX_MASTERS 8
 #define NGNET_MAX_ICE     8
+/* the announce's info object (a game lists its players in it); the master takes 256 KB a call */
+#define NGNET_INFO_MAX    32768
 typedef struct ngnet_ice
 {
     char url[256];
@@ -64,6 +66,7 @@ typedef struct ngnet_ice
 typedef struct ngnet_cfg
 {
     int      off;
+    int      webrtc_off;  /* "webrtc" = 0: no browsers, the announce stays */
     int      webrtc_port; /* 0: game port + 1 */
     int      port;        /* 0: from the server start */
     int      n_masters;
