@@ -47,8 +47,8 @@ extern "C" {
  *   protocol       the row's game_version, a short string ("0.75", "1.0", ...)
  *   max_players    the row's players_max
  *   country        two letter code (the master finds it by address when absent)
- *   key_file       the Ed25519 identity, default "ngnet.key" in the working dir
- *   cert_file      the DTLS certificate, default "ngnet-webrtc.pem"
+ *   key_file       the Ed25519 identity file; empty (default): in memory, new at every start
+ *   cert_file      the DTLS certificate file; empty (default): in memory, new at every start
  *   port           the game's UDP port, when it is not known from an ENet host
  *   join_code      a join code for friends to play without a forwarded port
  *   unlisted       "1": with join_code, stay off the public list

@@ -79,8 +79,8 @@ int ngnet_set(const char* key, const char* value);   /* 0 ok, -1 unknown key */
 | `protocol` | `0.75` after a classic announce, else the master's default | any `[0-9A-Za-z._-]{1,16}` |
 | `max_players` | from the classic announce, else 32 | |
 | `country` | | the master finds it from the address when absent |
-| `key_file` | `ngnet.key` (working directory) | the Ed25519 identity, made once |
-| `cert_file` | `ngnet-webrtc.pem` | the DTLS certificate, made once |
+| `key_file` | empty: in memory | the Ed25519 identity on the master. Empty: a new key at every start (a new row id; the old row drops off within 90 s). A path: read from it, or made once and written there (kept in memory if it cannot be written) |
+| `cert_file` | empty: in memory | the DTLS certificate WebRTC needs. Empty: made at every start. A path: read from it, or made once and written there |
 | `join_code`, `unlisted` | | play with friends, no forwarded port |
 | `bind` | any | local address for ICE (multi-homed hosts, tests) |
 
@@ -159,7 +159,7 @@ A project that compiles sources itself includes `ngnet.cmake` and uses `NGNET_SO
 
 ## The master server's allow list
 
-If the master runs with `-keys` (an allow list of server keys), the key in `key_file` must be listed. The key is
+If the master runs with `-keys` (an allow list of server keys), the key must be listed, so set a `key_file` (a key in memory changes at every start). The key is
 printed in the log at start (`Announcing to ... (key <base64>)`); `ngnet_public_key()` returns it. Keep
 `ngnet.key` between restarts: it is the server's identity on the list. Locally, the master refuses private
 addresses unless it runs with `MASTER_ALLOW_PRIVATE_IPS=1`.

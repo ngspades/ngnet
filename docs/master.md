@@ -5,7 +5,7 @@ what a program can influence.
 
 ## Identity and signing
 
-An Ed25519 key is made once and kept as PEM in `key_file` (default `ngnet.key` in the working directory, mode 0600).
+The server's Ed25519 key lives in memory by default: a new one, so a new row id, at every start (the old row is dropped within 90 s, or at once by the `leave` on shutdown). With `key_file` set it is made once and kept there as PEM (mode 0600); a file that cannot be written leaves the key in memory with a warning.
 Its public key (base64) is the server's identity: the `id` of its row is the first 16 hex digits of the key's
 SHA-256, so the same key keeps the same row across restarts and addresses. Every call is
 `{"key": "<b64 public key>", "body": "<JSON text>", "sig": "<b64 Ed25519 signature of body>"}`; the body gets

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (c) 2026 ngspades contributors */
-/* The server's Ed25519 identity (made once, kept in key_file) and the master's
+/* The server's Ed25519 identity (in memory, or made once and kept in key_file) and the master's
    signed envelope {"key","body","sig"}. OpenSSL only. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,8 +24,29 @@ int ngnet_b64(const unsigned char* in, size_t len, char* out, size_t size)
     return 1;
 }
 
+static EVP_PKEY* make_key(void)
+{
+    EVP_PKEY*     k   = NULL;
+    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, NULL);
+    if (ctx == NULL || EVP_PKEY_keygen_init(ctx) <= 0 || EVP_PKEY_keygen(ctx, &k) <= 0) {
+        k = NULL;
+    }
+    EVP_PKEY_CTX_free(ctx);
+    return k;
+}
+
+/* the identity: in memory when path is empty (the default: a new key, so a
+   new row id, at every start), else read from path or made and written
+   there; a key that cannot be written is kept in memory for this run */
 static EVP_PKEY* load_or_make(const char* path)
 {
+    if (path == NULL || path[0] == '\0') {
+        EVP_PKEY* k = make_key();
+        if (k != NULL) {
+            ngnet_info("master: the server's key is in memory (no key_file): a new id on the list at every start");
+        }
+        return k;
+    }
     EVP_PKEY* k = NULL;
     FILE*     f = fopen(path, "r");
     if (f != NULL) {
@@ -38,12 +59,10 @@ static EVP_PKEY* load_or_make(const char* path)
         }
         return k;
     }
-    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, NULL);
-    if (ctx == NULL || EVP_PKEY_keygen_init(ctx) <= 0 || EVP_PKEY_keygen(ctx, &k) <= 0) {
-        EVP_PKEY_CTX_free(ctx);
+    k = make_key();
+    if (k == NULL) {
         return NULL;
     }
-    EVP_PKEY_CTX_free(ctx);
     /* written 0600, aside and renamed: two servers starting together never read half a key */
     char tmp[600];
     snprintf(tmp, sizeof tmp, "%s.%ld.tmp", path, (long) ngnet_unix_ms());
@@ -58,9 +77,8 @@ static EVP_PKEY* load_or_make(const char* path)
     ok = ok && rename(tmp, path) == 0;
     if (!ok) {
         remove(tmp);
-        ngnet_error("master: cannot write %s", path);
-        EVP_PKEY_free(k);
-        return NULL;
+        ngnet_warn("master: cannot write %s: the key stays in memory (a new id on the list at every start)", path);
+        return k;
     }
     ngnet_info("master: made the server's key (%s): it is this server's identity on the list", path);
     return k;

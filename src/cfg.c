@@ -263,12 +263,8 @@ ngnet_cfg_t* ngnet_config(void)
     if (g.n_masters == 0 && !masters_set) {
         add_master(NGNET_DEFAULT_MASTER);
     }
-    if (g.key_file[0] == '\0') {
-        cp(g.key_file, sizeof g.key_file, "ngnet.key");
-    }
-    if (g.cert_file[0] == '\0') {
-        cp(g.cert_file, sizeof g.cert_file, "ngnet-webrtc.pem");
-    }
+    /* key_file and cert_file empty: the key and the certificate live in
+       memory (a new row id and fingerprint at every start) */
     return &g;
 }
 

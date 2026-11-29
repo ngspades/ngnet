@@ -122,6 +122,25 @@ static int b64dec(const char* in, unsigned char* out, size_t cap)
     return len;
 }
 
+/* no key_file (the default): the key lives in memory, a new one at every
+   open; an unwritable key_file also falls back to memory */
+static void test_sign_memory(void)
+{
+    ngnet_set("key_file", "");
+    char first[64];
+    snprintf(first, sizeof first, "%s", ngnet_public_key());
+    CHECK(first[0] != '\0');
+    char* env = ngnet_sign_body("{\"type\":\"announce\",\"name\":\"x\"}");
+    CHECK(env != NULL);
+    free(env);
+    ngnet_key_close();
+    CHECK(ngnet_public_key()[0] != '\0' && strcmp(ngnet_public_key(), first) != 0);
+    ngnet_key_close();
+    ngnet_set("key_file", "/nonexistent-ngnet-dir/ngnet.key");
+    CHECK(ngnet_public_key()[0] != '\0');
+    ngnet_key_close();
+}
+
 static void test_sign(void)
 {
     char keyfile[] = "/tmp/ngnet-test-key-XXXXXX";
@@ -231,6 +250,7 @@ int main(void)
     test_set();
     test_json();
     test_classic();
+    test_sign_memory();
     test_sign();
     test_list();
     DONE();

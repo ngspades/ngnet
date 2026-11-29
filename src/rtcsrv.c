@@ -147,8 +147,9 @@ int ngnet_server_count(void)
     return n;
 }
 
-/* ---- the DTLS certificate: one for every peer, kept next to the key so the
-   fingerprint the master lists stays the same across restarts ---- */
+/* ---- the DTLS certificate: one for every peer; in memory by default, or
+   kept in cert_file so the fingerprint the master lists stays the same
+   across restarts ---- */
 
 static int load_cert(const char* path, X509** cert_out, EVP_PKEY** key_out)
 {
@@ -172,7 +173,8 @@ static int load_cert(const char* path, X509** cert_out, EVP_PKEY** key_out)
     return 1;
 }
 
-static int make_cert(const char* path)
+/* a self-signed P-256 certificate and its key, in memory */
+static int gen_cert(X509** cert_out, EVP_PKEY** key_out)
 {
     EVP_PKEY* key  = EVP_EC_gen("P-256");
     X509*     cert = X509_new();
@@ -201,10 +203,23 @@ static int make_cert(const char* path)
         X509_set_issuer_name(cert, name);
         ok = X509_sign(cert, key, EVP_sha256()) > 0;
     }
+    if (!ok) {
+        X509_free(cert);
+        EVP_PKEY_free(key);
+        return 0;
+    }
+    *cert_out = cert;
+    *key_out  = key;
+    return 1;
+}
+
+/* writes cert and key to path (aside, then renamed) */
+static int save_cert(const char* path, X509* cert, EVP_PKEY* key)
+{
     char tmp[600];
     snprintf(tmp, sizeof tmp, "%s.%ld.tmp", path, (long) getpid());
-    FILE* f = ok ? fopen(tmp, "w") : NULL;
-    ok      = f != NULL && PEM_write_X509(f, cert) && PEM_write_PrivateKey(f, key, NULL, NULL, 0, NULL, NULL);
+    FILE* f  = fopen(tmp, "w");
+    int   ok = f != NULL && PEM_write_X509(f, cert) && PEM_write_PrivateKey(f, key, NULL, NULL, 0, NULL, NULL);
     if (f != NULL) {
         fclose(f);
     }
@@ -212,8 +227,6 @@ static int make_cert(const char* path)
     if (!ok) {
         remove(tmp);
     }
-    X509_free(cert);
-    EVP_PKEY_free(key);
     return ok;
 }
 
@@ -290,17 +303,25 @@ int ngnet_rtc_start(uint16_t game_port, const ngnet_server_events_t* events)
     }
     X509*     cert = NULL;
     EVP_PKEY* key  = NULL;
-    if (!load_cert(c->cert_file, &cert, &key) && make_cert(c->cert_file)) {
-        ngnet_info("webrtc: made a DTLS certificate (%s)", c->cert_file);
-    }
-    if (cert == NULL) {
-        load_cert(c->cert_file, &cert, &key);
+    /* cert_file empty (the default): a certificate in memory, made at every
+       start; else read from it, or made and written there (kept in memory
+       for this run when it cannot be written) */
+    if (c->cert_file[0] == '\0' || !load_cert(c->cert_file, &cert, &key)) {
+        if (gen_cert(&cert, &key)) {
+            if (c->cert_file[0] == '\0') {
+                ngnet_info("webrtc: the DTLS certificate is in memory (no cert_file)");
+            } else if (save_cert(c->cert_file, cert, key)) {
+                ngnet_info("webrtc: made a DTLS certificate (%s)", c->cert_file);
+            } else {
+                ngnet_warn("webrtc: cannot write %s: the DTLS certificate stays in memory", c->cert_file);
+            }
+        }
     }
     char* cert_pem = cert != NULL ? pem(cert, NULL) : NULL;
     char* key_pem  = key != NULL ? pem(NULL, key) : NULL;
     char  err[256] = "";
     if (cert_pem == NULL || key_pem == NULL) {
-        snprintf(err, sizeof err, "no DTLS certificate (%s)", c->cert_file);
+        snprintf(err, sizeof err, "no DTLS certificate");
     } else {
         make_fingerprint(cert);
         if (rtcw_init((uint16_t) port, ice, n_ice, cert_pem, key_pem, c->bind_address, rtc_log, err, sizeof err)) {

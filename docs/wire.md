@@ -22,7 +22,7 @@ the server rejected the offer (`{"error": "server full"}` etc.), 504 no answer.
 The server uses libdatachannel with libjuice and the **ICE UDP mux**: every peer shares one UDP port
 (`webrtc_port`, default game port + 1), so a firewall needs one rule. STUN and TURN servers come from `stun`,
 `turn`, `turn_username`, `turn_credential`; the same list is published in the server's row (`ice_servers`) so the
-client uses the same ones. The server's DTLS certificate is made once (`cert_file`) and its fingerprint is published
+client uses the same ones. The server's DTLS certificate is made in memory at every start, or once and kept in `cert_file` when set, and its fingerprint is published
 in the row (`dtls_fingerprint`).
 
 ## DataChannels
