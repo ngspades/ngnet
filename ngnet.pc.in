@@ -1,0 +1,10 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: ngnet
+Description: ENet + WebRTC + master server client for Ace of Spades style servers
+Version: @PROJECT_VERSION@
+Requires: @NGNET_PC_REQUIRES@
+Cflags: -I${includedir}
+Libs: -L${libdir} @NGNET_PC_LIBS@
