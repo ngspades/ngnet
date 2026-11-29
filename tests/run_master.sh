@@ -5,8 +5,10 @@
 export MASTER_ALLOW_PRIVATE_IPS=1 # the test announces from 127.0.0.1
 test_bin="$1"
 shift
-port="${NGNET_MASTER_PORT:-48081}"
-enet_port="${NGNET_MASTER_ENET_PORT:-48886}"
+# ports of this run (a master of an earlier run may still be going away on the fixed ones)
+port="${NGNET_MASTER_PORT:-$((20000 + $$ % 20000))}"
+enet_port="${NGNET_MASTER_ENET_PORT:-$((port + 1))}"
+export NGNET_MASTER_ENET_PORT="$enet_port"
 log="${TMPDIR:-/tmp}/ngnet-master.$$.log"
 if [ -n "$NGNET_MASTER_BIN" ] && [ -x "$NGNET_MASTER_BIN" ]; then
     "$NGNET_MASTER_BIN" -probe=false -listen "127.0.0.1:$port" -enet "127.0.0.1:$enet_port" -geo-url "" >"$log" 2>&1 &

@@ -88,6 +88,9 @@ static void on_row(const ngnet_list_row_t* r, void* u)
         snprintf(found.fp, sizeof found.fp, "%s", r->dtls_fingerprint);
         CHECK_STR(r->map, "e2emap");
         CHECK_STR(r->game_mode, "ctf");
+        if (getenv("NGNET_PROTOCOL")) { /* a master that takes any protocol label (NGNET_PROTOCOL=custom-1.2) */
+            CHECK_STR(r->game_version, getenv("NGNET_PROTOCOL"));
+        }
         CHECK(r->players_max == 12);
         CHECK(r->info_json != NULL);
     }

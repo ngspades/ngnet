@@ -37,4 +37,5 @@ char* ngnet_sign_body(const char* b) { (void)b; return NULL; }
 const char* ngnet_public_key(void) { return ""; }
 int ngnet_master_token_check(const uint8_t* n, size_t nl, const uint8_t* c, size_t cl, const uint8_t* s, size_t sl, const char** why) { (void)n,(void)nl,(void)c,(void)cl,(void)s,(void)sl; *why = "off"; return 0; }
 void ngnet_token_key_set(const unsigned char* k) { (void)k; }
+int ngnet_master_token_trusted(unsigned s) { (void)s; return 0; }
 #endif

@@ -145,11 +145,13 @@ char* ngnet_sign_body(const char* body)
 /* ---- connect tokens ---- */
 static unsigned char token_key[32];
 static int           token_key_ok;
+static uint64_t      token_key_at;
 
 void ngnet_token_key_set(const unsigned char* k)
 {
     memcpy(token_key, k, 32);
     token_key_ok = 1;
+    token_key_at = ngnet_now_ns();
 }
 
 #define TOKEN_HEAD (4 + 1 + 32 + 8 + 1)
@@ -190,4 +192,9 @@ int ngnet_master_token_check(const uint8_t* nonce, size_t nonce_len, const uint8
         return 0;
     }
     return 1;
+}
+
+int ngnet_master_token_trusted(unsigned seconds)
+{
+    return token_key_ok && ngnet_now_ns() - token_key_at <= (uint64_t) seconds * 1000000000ULL;
 }

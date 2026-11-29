@@ -17,7 +17,7 @@ CMAKE ?= cmake
 CMAKE_ARGS ?=
 
 all: $(BUILD)/Makefile
-	$(CMAKE) --build $(BUILD) --parallel --target ngnet
+	$(CMAKE) --build $(BUILD) --parallel
 
 $(BUILD)/Makefile:
 	$(CMAKE) -S . -B $(BUILD) -DCMAKE_BUILD_TYPE=Release -DNGNET_TESTS=OFF -DCMAKE_INSTALL_PREFIX=$(PREFIX) $(CMAKE_ARGS)

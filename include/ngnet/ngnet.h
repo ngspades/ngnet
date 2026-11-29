@@ -124,6 +124,10 @@ int ngnet_master_listed(void);
 int ngnet_master_token_check(const uint8_t* nonce, size_t nonce_len, const uint8_t* cert, size_t cert_len,
                              const uint8_t* sig, size_t sig_len, const char** why);
 
+/* 1 when a master announce answer gave the token key in the last `seconds` (a game stops asking for tokens when its
+   master has been silent: a master that is down must not lock everyone out) */
+int ngnet_master_token_trusted(unsigned seconds);
+
 /* the 0.75 master's wire (what a classic server sends to a classic master): parse
    `u8 max_players, u16 port LE, name\0, mode\0, map\0`. 1 when it is one. */
 int ngnet_classic_announce_parse(const uint8_t* data, size_t len, int* max_players, int* port, char* name,

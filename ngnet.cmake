@@ -37,7 +37,7 @@ if(NOT NGNET_ENET_HEADER_NAME)
 endif()
 
 set(NGNET_SOURCES ${NGNET_DIR}/src/host.c ${NGNET_DIR}/src/p2p.c ${NGNET_DIR}/src/cfg.c ${NGNET_DIR}/src/json.c
-                  ${NGNET_DIR}/src/server.c ${NGNET_DIR}/src/sign.c)
+                  ${NGNET_DIR}/src/server.c)
 set(NGNET_DEFINITIONS "")
 set(NGNET_LIBRARIES "")
 
@@ -59,7 +59,7 @@ endif()
 find_package(OpenSSL REQUIRED)
 list(APPEND NGNET_LIBRARIES OpenSSL::Crypto)
 if(NGNET_WITH_MASTER)
-    list(APPEND NGNET_SOURCES ${NGNET_DIR}/src/master.c)
+    list(APPEND NGNET_SOURCES ${NGNET_DIR}/src/master.c ${NGNET_DIR}/src/sign.c)
 else()
     list(APPEND NGNET_DEFINITIONS NGNET_NO_MASTER)
 endif()

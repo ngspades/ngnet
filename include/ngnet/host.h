@@ -1,10 +1,11 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (c) 2026 ngspades contributors */
 /*
-	ngnet: the connection layer, a library inside the game's repository
-	until it gets a repository of its own (netlib/README.md).
+	ngnet: the connection layer.
 
 	What the library needs from the program that links it, and nothing else:
-	a place to write its log lines and events. The game calls ngnet_set_log() once at
-	start-up; a program that never does gets the lines on stderr.
+	a place to write its log lines and events. The program calls ngnet_set_log() once at
+	start-up; one that never does gets the lines on stderr.
 */
 
 #ifndef NGNET_HOST_H

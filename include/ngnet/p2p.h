@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (c) 2026 ngspades contributors */
 #ifndef P2P_H
 #define P2P_H
 
