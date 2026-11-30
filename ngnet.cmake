@@ -10,13 +10,13 @@
 #   target_link_libraries(app PRIVATE ${NGNET_LIBRARIES})
 #
 # Set before including (all default ON where the platform allows):
-#   NGNET_WITH_WEBRTC   libdatachannel: browsers on the server, WebRTC join on the client
+#   NGNET_WITH_WEBRTC   libdatachannel: browsers on the server (WebRTC direct and the room), the room by join code
+#                       (Atyha, deps/atyha: needs libsodium) and the desktop's join of a room
 #   NGNET_WITH_MASTER   the master server client (libcurl, OpenSSL)
 #   NGNET_WITH_SHIM     the ENet shim (include/ngnet/enet.h)
 #   NGNET_WITH_CLIENT   the client's transport_* driver, server list reader
-#   NGNET_WITH_HTTP     libcurl (src/httpc.c): the desktop WebRTC join's signalling and the list fetch. Off: a build
-#                       with no libcurl (a phone, a console) that fetches the lists itself and calls
-#                       ngnet_list_parse; it cannot carry NGNET_WITH_WEBRTC
+#   NGNET_WITH_HTTP     libcurl (src/httpc.c): the master client and the list fetch. Off: a build with no libcurl
+#                       (a phone, a console) that fetches the lists itself and calls ngnet_list_parse
 #   NGNET_ENET_HEADER_NAME   "enet/enet.h" (default) or "enet6/enet.h"
 #
 # Outputs:
@@ -26,10 +26,13 @@
 #   NGNET_DEFINITIONS           compile definitions the sources need
 #   NGNET_LIBRARIES             targets/libraries to link (libdatachannel is taken from cmake/libdatachannel.cmake)
 #   NGNET_BROWSER_JS            web/ngnet_web.js, for Emscripten (--js-library)
+#   NGNET_BROWSER_ATYHA_JS      web/atyha.global.js, the global Atyha a room join needs in the page (--pre-js, or a
+#                               <script> before the program)
 get_filename_component(NGNET_DIR "${CMAKE_CURRENT_LIST_DIR}" ABSOLUTE)
 set(NGNET_INCLUDE_DIR "${NGNET_DIR}/include")
 set(NGNET_PRIVATE_INCLUDE_DIR "${NGNET_DIR}/src")
 set(NGNET_BROWSER_JS "${NGNET_DIR}/web/ngnet_web.js")
+set(NGNET_BROWSER_ATYHA_JS "${NGNET_DIR}/web/atyha.global.js")
 foreach(_f WEBRTC MASTER SHIM CLIENT HTTP)
     if(NOT DEFINED NGNET_WITH_${_f})
         set(NGNET_WITH_${_f} ON)
@@ -54,8 +57,8 @@ endif()
 
 find_package(Threads REQUIRED)
 list(APPEND NGNET_LIBRARIES Threads::Threads)
-if(NGNET_WITH_MASTER OR (NGNET_WITH_CLIENT AND NGNET_WITH_WEBRTC))
-    set(NGNET_WITH_HTTP ON) # the master client and the WebRTC join's offer POST need libcurl
+if(NGNET_WITH_MASTER)
+    set(NGNET_WITH_HTTP ON) # the master client needs libcurl
 endif()
 if(NGNET_WITH_HTTP AND (NGNET_WITH_MASTER OR NGNET_WITH_CLIENT))
     find_package(CURL REQUIRED)
@@ -76,8 +79,9 @@ endif()
 if(NGNET_WITH_WEBRTC)
     list(INSERT CMAKE_MODULE_PATH 0 "${NGNET_DIR}/cmake")
     include(libdatachannel)
-    list(APPEND NGNET_SOURCES ${NGNET_DIR}/src/rtcsrv.c ${NGNET_DIR}/src/rtcpeer.cpp)
-    list(APPEND NGNET_LIBRARIES ngnet::datachannel)
+    include(atyha)
+    list(APPEND NGNET_SOURCES ${NGNET_DIR}/src/rtcsrv.c ${NGNET_DIR}/src/rtcpeer.cpp ${NGNET_DIR}/src/room.c)
+    list(APPEND NGNET_LIBRARIES ngnet::datachannel ngnet::atyha)
 else()
     list(APPEND NGNET_DEFINITIONS NGNET_NO_WEBRTC)
 endif()

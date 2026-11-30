@@ -4,9 +4,12 @@
    web/ngnet_web.js (an Emscripten --js-library). Two DataChannels, "reliable"
    (channel 0) and "unreliable" (channel 1, unordered, no retransmits); a text
    message is control ("connect <n>" from us once both are open, "disconnect
-   <reason>" from the server), a binary one is one game packet. The signalling
-   goes through the master the caller names. JavaScript only queues what
-   arrives; tc_web_service drains it from the main loop. */
+   <reason>" from the server), a binary one is one game packet. A friend's room
+   is joined through Atyha (the page's global `Atyha`, web/atyha.global.js:
+   public Nostr relays carry the offer and the answer), a listed server by
+   WebRTC direct (its answer built from the row: no signalling at all).
+   JavaScript only queues what arrives; tc_web_service drains it from the main
+   loop. */
 
 #ifdef __EMSCRIPTEN__
 
@@ -15,14 +18,18 @@
 #include <string.h>
 
 #include "ngnet/host.h"
+#include "ngnet/ngnet.h"
 #include "ngnet/p2p.h"
 #include "ngnet/transport.h"
 
 #define WEB_STUN_DEFAULT "stun:stun.l.google.com:19302"
 
-/* offer_url: where the SDP offer is POSTed; ice: a JSON array of RTCIceServer objects (starts with '['), or STUN URLs
-   separated by commas */
-extern void ngnet_rtc_connect(const char* offer_url, const char* ice, uint32_t connect_data);
+/* a room through Atyha; relays: wss URLs separated by spaces ("" Atyha's own); ice: the fallback when the host sends
+   none, a JSON array of RTCIceServer objects (starts with '[') or STUN URLs separated by commas */
+extern void ngnet_rtc_join_code(const char* code, const char* password, const char* app, const char* relays,
+                                const char* ice, uint32_t connect_data);
+/* WebRTC direct: no offer goes anywhere, the server's answer is built from its row */
+extern void ngnet_rtc_direct(const char* address, int webrtc_port, const char* fingerprint, uint32_t connect_data);
 extern int ngnet_rtc_peek(int* info);
 extern void ngnet_rtc_pop(void* into);
 extern int ngnet_rtc_send(int channel, const void* data, int length);
@@ -45,7 +52,7 @@ static void tc_web_reset(void)
 static int tc_web_connect(const char* host, int port, int channels, uint32_t connect_data)
 {
 	(void)host, (void)port, (void)channels, (void)connect_data;
-	error_code = NGNET_ERR_BAD_ENDPOINT; /* a browser joins through a master: transport_connect_endpoint */
+	error_code = NGNET_ERR_BAD_ENDPOINT; /* a browser joins by WebRTC only: transport_connect_endpoint */
 	return -1;
 }
 
@@ -54,25 +61,30 @@ static int tc_web_connect_endpoint(const ngnet_endpoint_t* ep, int channels, uin
 	tc_web_reset();
 	error_code = NGNET_ERR_NONE;
 	*error_detail = 0;
-	if(!ep || !ep->master || !*ep->master || (!ep->server_id && !ep->join_code)) {
-		error_code = NGNET_ERR_BAD_ENDPOINT;
-		return -1;
-	}
-	char url[700];
-	size_t n = strlen(ep->master);
-	while(n > 0 && ep->master[n - 1] == '/')
-		n--;
-	if(ep->join_code && *ep->join_code) {
-		char code[8];
+	if(ep && ep->join_code && *ep->join_code) {
+		char code[16];
 		if(!p2p_code_norm(ep->join_code, code, sizeof(code))) {
 			error_code = NGNET_ERR_BAD_CODE;
 			return -1;
 		}
-		snprintf(url, sizeof(url), "%.*s/v1/join/%s/offer", (int)n, ep->master, code);
+		ngnet_rtc_join_code(code, ep->password ? ep->password : "", ep->app && *ep->app ? ep->app : NGNET_ROOM_APP,
+		                    ep->relays ? ep->relays : "",
+		                    ep->ice_json ? ep->ice_json : ep->stun && *ep->stun ? ep->stun : WEB_STUN_DEFAULT,
+		                    connect_data);
+	} else if(ep && ep->address && *ep->address && ep->webrtc_port > 0 && ep->webrtc_port <= 65535 &&
+	          ep->fingerprint && *ep->fingerprint) {
+		/* the address without IPv6's brackets: it goes into an SDP */
+		char address[96];
+		size_t length = strlen(ep->address);
+		if(length >= 2 && ep->address[0] == '[' && ep->address[length - 1] == ']')
+			snprintf(address, sizeof(address), "%.*s", (int)(length - 2), ep->address + 1);
+		else
+			snprintf(address, sizeof(address), "%s", ep->address);
+		ngnet_rtc_direct(address, ep->webrtc_port, ep->fingerprint, connect_data);
 	} else {
-		snprintf(url, sizeof(url), "%.*s/v1/servers/%s/offer", (int)n, ep->master, ep->server_id);
+		error_code = NGNET_ERR_BAD_ENDPOINT;
+		return -1;
 	}
-	ngnet_rtc_connect(url, ep->ice_json ? ep->ice_json : ep->stun && *ep->stun ? ep->stun : WEB_STUN_DEFAULT, connect_data);
 	channels_asked = channels < 1 ? 1 : channels > 2 ? 2 : channels;
 	active = 1;
 	open = 0;
@@ -84,19 +96,20 @@ static void error_set(void)
 	char text[128];
 	int status = ngnet_rtc_error(text, sizeof(text));
 	error_detail[0] = 0;
+	/* ngnet_web.js's statuses: Atyha's join errors as HTTP-like numbers */
 	switch(status) {
 		case 0: error_code = NGNET_ERR_NO_ANSWER; break;
-		case -1: error_code = NGNET_ERR_MASTER_UNREACHED; break;
 		case -2: error_code = NGNET_ERR_NO_WEBRTC; break;
-		case 404: error_code = NGNET_ERR_NOT_LISTED; break;
-		case 409: error_code = NGNET_ERR_NO_BROWSERS; break;
-		case 429: error_code = NGNET_ERR_RATE; break;
+		case -3: error_code = NGNET_ERR_NO_RELAY; break;
+		case 400: error_code = NGNET_ERR_BAD_CODE; break;
+		case 401: error_code = NGNET_ERR_WRONG_PASSWORD; break;
+		case 404: error_code = NGNET_ERR_CODE_NOT_FOUND; break;
 		case 504: error_code = NGNET_ERR_NO_ANSWER; break;
 		case 503:
 			error_code = NGNET_ERR_SERVER_REFUSED;
 			snprintf(error_detail, sizeof(error_detail), "%s", text);
 			break;
-		default: error_code = NGNET_ERR_MASTER_REFUSED; break;
+		default: error_code = NGNET_ERR_NO_ANSWER; break;
 	}
 	ngnet_event("net", "action=webrtc_closed status=%d", status);
 }

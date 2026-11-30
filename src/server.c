@@ -39,6 +39,7 @@ int ngnet_server_start(uint16_t game_port, const ngnet_server_events_t* events)
     OPENSSL_init_crypto(OPENSSL_INIT_NO_ATEXIT, NULL);
 #endif
     int rtc = ngnet_rtc_start(game_port, events != NULL ? events : &none);
+    ngnet_room_start();
     ngnet_master_start(game_port);
     running = 1;
     (void) rtc;
@@ -51,6 +52,7 @@ void ngnet_service(void)
         return;
     }
     ngnet_master_tick();
+    ngnet_room_poll();
     ngnet_rtc_poll();
 }
 
@@ -60,6 +62,7 @@ void ngnet_server_stop(void)
         return;
     }
     ngnet_master_stop();
+    ngnet_room_stop();
     ngnet_rtc_stop();
     running = 0;
 }

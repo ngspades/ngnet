@@ -13,7 +13,17 @@ int ngnet_rtc_active(void) { return 0; }
 int ngnet_rtc_start(uint16_t port, const ngnet_server_events_t* e) { (void)port; ev = *e; ngnet_info("ngnet: built without WebRTC: no browsers"); return 0; }
 void ngnet_rtc_poll(void) {}
 void ngnet_rtc_stop(void) {}
-void ngnet_rtc_offer(int m, int f, const char* id, const char* sdp, const char* ip) { (void)m,(void)f,(void)id,(void)sdp,(void)ip; }
+void ngnet_rtc_offer(const char* id, const char* sdp, const char* ip) { (void)id,(void)sdp,(void)ip; }
+/* the room needs WebRTC (and Atyha) */
+static char stub_code[16];
+const char* ngnet_join_code(void) { return stub_code; }
+ngnet_room_state_t ngnet_room_state(void) { return NGNET_ROOM_OFF; }
+void ngnet_room_start(void) { if (ngnet_config()->join_code[0]) ngnet_warn("Room %s closed: built without WebRTC", ngnet_config()->join_code); }
+void ngnet_room_poll(void) {}
+void ngnet_room_stop(void) {}
+int ngnet_room_offer(const char* id) { (void)id; return 0; }
+void ngnet_room_answer(const char* id, const char* sdp) { (void)id,(void)sdp; }
+void ngnet_room_reject(const char* id, const char* r) { (void)id,(void)r; }
 int ngnet_server_count_from(uint32_t key, const conn_t* except) { (void)key,(void)except; return 0; }
 int ngnet_server_count(void) { return 0; }
 void ngnet_rtc_set_answer_hook(void (*fn)(const char*, const char*)) { (void)fn; }
@@ -29,9 +39,6 @@ void ngnet_master_start(uint16_t p) { (void)p; }
 void ngnet_master_tick(void) {}
 void ngnet_master_stop(void) {}
 void ngnet_master_hold(unsigned ms) { (void)ms; }
-void ngnet_master_answer(int m, int f, const char* o, const char* s) { (void)m,(void)f,(void)o,(void)s; }
-void ngnet_master_reject(int m, int f, const char* o, const char* r) { (void)m,(void)f,(void)o,(void)r; }
-const char* ngnet_join_code(void) { return ""; }
 int ngnet_master_listed(void) { return 0; }
 char* ngnet_sign_body(const char* b) { (void)b; return NULL; }
 const char* ngnet_public_key(void) { return ""; }

@@ -2,7 +2,8 @@
 /* The zero-config path against a real master server: a program that only
    speaks ENet (compiled with `-include ngnet/enet.h`, no ngnet call except ngnet_set for the master's address) creates
    its host, announces to the classic master as a 0.75 server does, and is then listed with a signed row carrying the
-   classic announce's name, and a browser (a real WebRTC client in this process) plays on it through ENet events.
+   classic announce's name, and a friend (a real WebRTC client in this process) joins the match's room by its code
+   (Atyha over an in-memory hub in place of the relays) and plays on it through ENet events.
    Usage: test_e2e_shim <master base url> */
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +48,9 @@ int main(int argc, char** argv)
     ngnet_set("webrtc_port", "41931");
     ngnet_set("key_file", "/tmp/ngnet-e2es.key");
     ngnet_set("cert_file", "/tmp/ngnet-e2es.pem");
+    ngnet_set("join_code", "HK4M-7TRW");
+    atyha_memory_hub* hub = atyha_memory_hub_create();
+    ngnet_atyha_test_hub(hub);
     remove("/tmp/ngnet-e2es.key");
     ENetAddress addr = {ENET_HOST_ANY, PORT};
     ENetHost*   host = enet_host_create(&addr, 20, 1, 0, 0);
@@ -63,8 +67,7 @@ int main(int argc, char** argv)
     ENetPeer* bpeer = NULL;
     struct transport_event te;
     int started = 0, listed = 0;
-    ngnet_endpoint_t ep = {master, NULL, NULL, NULL, "", "127.0.0.1"};
-    char  id[40] = "";
+    ngnet_endpoint_t ep = {.join_code = "hk4m 7trw", .stun = "", .bind_address = "127.0.0.1"};
 
     for (uint64_t until = ngnet_now_ns() + 60000000000ULL; ngnet_now_ns() < until && !left;) {
         while (enet_host_service(ml, &ev, 0) > 0) {
@@ -113,9 +116,8 @@ int main(int argc, char** argv)
             }
         }
         if (listed && !started) {
-            snprintf(id, sizeof id, "%s", idbuf);
-            ep.server_id = id;
-            CHECK(id[0] != 0);
+            CHECK(idbuf[0] != 0);
+            CHECK(ngnet_room_state() == NGNET_ROOM_OPEN);
             CHECK(transport_connect_endpoint(&ep, 2, 0x1234) == 1);
             started = 2;
         }
@@ -140,7 +142,9 @@ int main(int argc, char** argv)
     CHECK(browser && got_packet && left);
 
     enet_host_destroy(ml);
-    enet_host_destroy(host); /* detaches: leave to the master */
+    enet_host_destroy(host); /* detaches: leave to the master, the room closed */
+    ngnet_atyha_test_hub(NULL);
+    atyha_memory_hub_destroy(hub);
     found = 0;
     ngnet_list_fetch(master, on_row, NULL);
     CHECK(!found || !signed_row);

@@ -75,9 +75,12 @@ typedef struct ngnet_cfg
     char     masters[NGNET_MAX_MASTERS][256];
     char     stun[512], turn[512], turn_username[128], turn_credential[128];
     char     name[96], map[48], mode[32], protocol[32], country[8];
-    char     key_file[512], cert_file[512], join_code[16], bind_address[64];
+    char     key_file[512], cert_file[512], join_code[32], bind_address[64];
+    char     join_password[256]; /* the room's password, "" none */
+    char     room_app[72];       /* Atyha's app id of the room, "" (default) NGNET_ROOM_APP */
+    char     relays[1024];       /* the room's relays, wss URLs separated by spaces; "" Atyha's default list */
     int      max_players;
-    int      unlisted;
+    int      unlisted;           /* never announced to a master */
     /* what a classic 0.75 announce said (the sniffer); the explicit settings win */
     struct
     {
@@ -141,15 +144,15 @@ long nghttp_sync(const char* method, const char* url, const char* body, int time
 void ngnet_master_start(uint16_t game_port);
 void ngnet_master_tick(void);
 void ngnet_master_stop(void);
-void ngnet_master_answer(int master, int family, const char* offer_id, const char* sdp);
-void ngnet_master_reject(int master, int family, const char* offer_id, const char* reason);
-void ngnet_master_set_ice(void);
+
 
 /* ---- WebRTC server ---- */
 int  ngnet_rtc_start(uint16_t game_port, const ngnet_server_events_t* ev);
 void ngnet_rtc_poll(void);
 void ngnet_rtc_stop(void);
-void ngnet_rtc_offer(int master, int family, const char* offer_id, const char* sdp, const char* ip);
+/* an offer to answer: from the room (offer_id ROOM_OFFER_PREFIX..., ip "" until ICE finds it), answered
+   through it; any other id is a test's, answered through the answer hook */
+void ngnet_rtc_offer(const char* offer_id, const char* sdp, const char* ip);
 const char* ngnet_rtc_fingerprint(void);
 int  ngnet_rtc_active(void);
 /* test hook: a fake peer that never touches libdatachannel; returns the conn */
@@ -164,6 +167,35 @@ void ngnet_token_key_set(const unsigned char* k);
 void ngnet_master_hold(unsigned ms);
 uint16_t ngnet_master_game_port(void);
 
-void ngnet_rtc_set_answer_hook(void (*fn)(const char* offer_id, const char* sdp)); /* tests: offers with master -1 */
+void ngnet_rtc_set_answer_hook(void (*fn)(const char* offer_id, const char* sdp)); /* tests: offers not the room's */
+
+/* ---- the room (room.c, Atyha): a join code's friends find the match on public relays ---- */
+#define ROOM_OFFER_PREFIX "room:"
+void ngnet_room_start(void); /* after ngnet_rtc_start */
+void ngnet_room_poll(void);
+void ngnet_room_stop(void);  /* before ngnet_rtc_stop (its WebSocket is libdatachannel's) */
+int  ngnet_room_offer(const char* offer_id); /* 1 when the id is the room's */
+void ngnet_room_answer(const char* offer_id, const char* sdp);
+void ngnet_room_reject(const char* offer_id, const char* reason);
+
+#if !defined(NGNET_NO_WEBRTC) && !defined(__EMSCRIPTEN__)
+#include <atyha.h>
+/* Atyha's transport for a room or a join: Nostr over libdatachannel's WebSocket (*ws made here, freed with
+   ngnet_atyha_transport_free), the relays given (space separated; NULL or "": Atyha's own), or the test bus
+   (ngnet_atyha_test_hub). relay_text keeps the URLs' storage alive: as long as the transport */
+typedef struct ngnet_atyha_relays
+{
+    char        text[1024];
+    const char* urls[16];
+} ngnet_atyha_relays_t;
+int  ngnet_atyha_transport(atyha_transport* tr, atyha_ws_backend** ws, const char* relays, ngnet_atyha_relays_t* keep);
+void ngnet_atyha_transport_free(atyha_ws_backend* ws);
+/* tests: every room and join of this process goes through this in-memory hub (atyha_memory_hub_create) instead of
+   the relays, under a lock (the joiner polls on its own thread); NULL back to the relays */
+void ngnet_atyha_test_hub(atyha_memory_hub* hub);
+/* tests: a joiner's deadlines (Atyha's timeout_ms), 0 its default */
+void ngnet_atyha_test_timeout(int ms);
+int  ngnet_atyha_timeout(void);
+#endif
 
 #endif

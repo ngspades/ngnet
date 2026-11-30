@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 /* The browsers' transport, generalised from the server's Net/WebRtc.c:
-   libdatachannel, every peer on one UDP port (ICE UDP mux). A browser's
-   offer comes through a master (master.c) and the answer goes back through
-   it. Two DataChannels the browser opens, "reliable" (channel 0) and
+   libdatachannel, every peer on one UDP port (ICE UDP mux). A browser joins
+   a listed server by WebRTC direct: it builds this server's answer from the
+   master's row (address, webrtc_port, dtls_fingerprint) and its first STUN
+   request makes the peer (rtcw_direct_listen); a friend's match takes offers
+   from its room (room.c), answered through it. Two DataChannels the browser
+   opens, "reliable" (channel 0) and
    "unreliable" (channel 1); text messages are control ("connect <n>",
    "disconnect <reason>"), binary ones are game packets, one a message.
    libdatachannel calls back on threads of its own: every callback only queues
@@ -26,13 +29,15 @@
 #define FLUSH_NS   (2ULL * 1000000000ULL)
 #define MAX_MESSAGE 16384
 #define MAX_PENDING 32
+/* WebRTC direct: the offer id of a browser's ufrag, and how many of its peers one address may have joining at once */
+#define DIRECT_PREFIX "direct:"
+#define DIRECT_PER_ADDRESS 4
 
 typedef struct rtc_peer
 {
     conn_t   conn;
     uint32_t id;
     char     offer_id[64];
-    int      master, family;
     uint64_t created, close_at;
     uint8_t  answered, connected, open_mask, closing, close_event, dead, warned_size, fake;
     struct rtc_peer* next;
@@ -337,6 +342,12 @@ int ngnet_rtc_start(uint16_t game_port, const ngnet_server_events_t* events)
         return 0;
     }
     ngnet_info("WebRTC (browsers) on UDP port %u, ICE servers: %s", (unsigned) rtc_port, n_ice ? ice_text : "none");
+    ngnet_info("WebRTC certificate: %s", fingerprint);
+    /* WebRTC direct: a browser that read this server's address, port and
+       fingerprint in a master's list connects with no offer at all */
+    if (!rtcw_direct_listen(rtc_port, c->bind_address, err, sizeof err)) {
+        ngnet_warn("webrtc: no direct joins (%s): browsers join through a room only", err);
+    }
     return 1;
 }
 
@@ -351,20 +362,83 @@ static int pending_count(void)
     return n;
 }
 
-static void do_reject(int master, int family, const char* offer_id, const char* why)
+static void (*answer_hook)(const char* offer_id, const char* sdp);
+
+/* an offer's answer goes back the way it came: the match's room on the
+   public relays (room.c), or a test's hook. A direct join has none (its
+   peers are answered) */
+static void do_answer(const char* offer_id, const char* sdp)
 {
-    if (master >= 0) {
-        ngnet_master_reject(master, family, offer_id, why);
+    if (ngnet_room_offer(offer_id)) {
+        ngnet_room_answer(offer_id, sdp);
+    } else if (answer_hook != NULL) {
+        answer_hook(offer_id, sdp);
     }
 }
 
-static void (*answer_hook)(const char* offer_id, const char* sdp);
+static void do_reject(const char* offer_id, const char* why)
+{
+    if (ngnet_room_offer(offer_id)) {
+        ngnet_room_reject(offer_id, why);
+    }
+}
+
+/* a room's friend has no address until ICE found it: a key of its own
+   meanwhile (FNV-1a of the offer's id), never 0, which every one of them
+   would share and so count against one address's limit */
+static uint32_t offer_key(const char* offer_id)
+{
+    uint32_t h = 2166136261u;
+    for (const char* c = offer_id; *c; c++) {
+        h = (h ^ (uint8_t) *c) * 16777619u;
+    }
+    return h | 1u;
+}
+
+/* "1.2.3.4:5678", "2804:...:6229:5678" or "[::1]:5678" (libdatachannel's remoteAddress) -> the address alone */
+static void host_part(const char* remote, char* out, size_t size)
+{
+    const char* start = remote;
+    size_t      n;
+    if (*start == '[') {
+        start++;
+        const char* end = strchr(start, ']');
+        n               = end != NULL ? (size_t) (end - start) : strlen(start);
+    } else {
+        /* libdatachannel writes "address:port" for IPv6 as well, without
+           brackets: the port is always after the last colon */
+        const char* colon = strrchr(start, ':');
+        n                 = colon != NULL ? (size_t) (colon - start) : strlen(start);
+    }
+    if (n >= size) {
+        n = size - 1;
+    }
+    memcpy(out, start, n);
+    out[n] = '\0';
+}
+
+static int parse_v4(const char* ip, uint8_t ip4[4])
+{
+    unsigned a[4];
+    char     tail;
+    memset(ip4, 0, 4);
+    if (sscanf(ip, "%u.%u.%u.%u%c", &a[0], &a[1], &a[2], &a[3], &tail) != 4) {
+        return 0;
+    }
+    for (int i = 0; i < 4; i++) {
+        if (a[i] > 255) {
+            return 0;
+        }
+        ip4[i] = (uint8_t) a[i];
+    }
+    return 1;
+}
 void ngnet_rtc_set_answer_hook(void (*fn)(const char*, const char*))
 {
     answer_hook = fn;
 }
 
-static rtc_peer_t* new_peer(uint32_t id, const char* ip, int v4, const uint8_t ip4[4])
+static rtc_peer_t* new_peer(uint32_t id, const char* ip, int v4, const uint8_t ip4[4], uint32_t key)
 {
     rtc_peer_t* p = calloc(1, sizeof *p);
     if (p == NULL) {
@@ -377,24 +451,20 @@ static rtc_peer_t* new_peer(uint32_t id, const char* ip, int v4, const uint8_t i
     p->conn.family    = v4 ? 4 : 6;
     memcpy(p->conn.ip4, ip4, 4);
     snprintf(p->conn.address, sizeof p->conn.address, "%s", ip);
-    p->conn.key = conn_key_of(ip);
+    p->conn.key = key;
     p->next     = peers;
     peers       = p;
     return p;
 }
 
-void ngnet_rtc_offer(int master, int family, const char* offer_id, const char* sdp, const char* ip)
+void ngnet_rtc_offer(const char* offer_id, const char* sdp, const char* ip)
 {
     const char* why    = NULL;
     uint8_t     ip4[4] = {0, 0, 0, 0};
-    unsigned    a[4];
-    int         v4 = sscanf(ip, "%u.%u.%u.%u", &a[0], &a[1], &a[2], &a[3]) == 4;
-    for (int i = 0; v4 && i < 4; i++) {
-        ip4[i] = (uint8_t) a[i];
-    }
+    int         v4     = parse_v4(ip, ip4);
     if (rtc_port == 0) {
         why = "this server takes no browsers now";
-    } else if (!v4 && !ngnet_config()->ipv6) {
+    } else if (*ip && !v4 && !ngnet_config()->ipv6) {
         why = "this server takes IPv4 players only";
     } else if (ev.offer != NULL && ev.offer(ev.user, ip, &why) != 0) {
         if (why == NULL) {
@@ -411,19 +481,82 @@ void ngnet_rtc_offer(int master, int family, const char* offer_id, const char* s
     }
     if (why != NULL) {
         ngnet_event("webrtc", "action=offer offer=%s ip=%s ok=0 why=\"%s\"", offer_id, ip, why);
-        do_reject(master, family, offer_id, why);
+        do_reject(offer_id, why);
         return;
     }
-    rtc_peer_t* p = new_peer(id, ip, v4, ip4);
+    rtc_peer_t* p = new_peer(id, ip, v4, ip4, *ip ? conn_key_of(ip) : offer_key(offer_id));
     if (p == NULL) {
         rtcw_close(id);
-        do_reject(master, family, offer_id, "server error");
+        do_reject(offer_id, "server error");
         return;
     }
-    p->master = master;
-    p->family = family;
     snprintf(p->offer_id, sizeof p->offer_id, "%s", offer_id);
     ngnet_event("webrtc", "action=offer offer=%s ip=%s ok=1 peer=%u", offer_id, ip, id);
+}
+
+/* WebRTC direct (rtcw_direct_listen): a browser's first STUN request,
+   "<ufrag>\n<address>\n<port>". Its address is known before anything is
+   made, so bans and the limits are read now; the peer answers nothing (the
+   browser built this server's answer itself) */
+static void on_direct(const char* line)
+{
+    char        ufrag[260], ip[64];
+    unsigned    port = 0;
+    const char* a    = strchr(line, '\n');
+    const char* b    = a != NULL ? strchr(a + 1, '\n') : NULL;
+    if (a == NULL || b == NULL || (size_t) (a - line) >= sizeof ufrag || (size_t) (b - a - 1) >= sizeof ip ||
+        sscanf(b + 1, "%u", &port) != 1 || port == 0 || port > 65535)
+    {
+        return;
+    }
+    memcpy(ufrag, line, (size_t) (a - line));
+    ufrag[a - line] = '\0';
+    memcpy(ip, a + 1, (size_t) (b - a - 1));
+    ip[b - a - 1] = '\0';
+
+    char offer_id[64];
+    snprintf(offer_id, sizeof offer_id, DIRECT_PREFIX "%.48s", ufrag);
+    /* the browser repeats its request until it is answered: one peer */
+    int      from_here = 0;
+    uint32_t key       = conn_key_of(ip);
+    for (rtc_peer_t* p = peers; p != NULL; p = p->next) {
+        if (!p->dead && !strcmp(p->offer_id, offer_id)) {
+            return;
+        }
+        from_here += !p->dead && !p->connected && p->conn.key == key;
+    }
+    uint8_t     ip4[4];
+    int         v4  = parse_v4(ip, ip4);
+    const char* why = NULL;
+    if (!v4 && !ngnet_config()->ipv6) {
+        why = "this server takes IPv4 players only";
+    } else if (ev.offer != NULL && ev.offer(ev.user, ip, &why) != 0) {
+        if (why == NULL) {
+            why = "refused";
+        }
+    } else if (pending_count() >= MAX_PENDING || from_here >= DIRECT_PER_ADDRESS) {
+        why = "too many joining";
+    }
+    if (why != NULL) {
+        /* nothing to send back: its STUN request goes unanswered and the
+           browser gives up (it says "no response") */
+        ngnet_event("webrtc", "action=direct ip=%s ok=0 why=\"%s\"", ip, why);
+        return;
+    }
+    char     err[256] = "";
+    uint32_t id       = rtcw_peer_create_direct(ufrag, ip, (uint16_t) port, err, sizeof err);
+    if (id == 0) {
+        ngnet_warn("webrtc: direct join from %s refused: %s", ip, err);
+        return;
+    }
+    rtc_peer_t* p = new_peer(id, ip, v4, ip4, key);
+    if (p == NULL) {
+        rtcw_close(id);
+        return;
+    }
+    p->answered = 1; /* nothing waits for an answer */
+    snprintf(p->offer_id, sizeof p->offer_id, "%s", offer_id);
+    ngnet_event("webrtc", "action=direct ip=%s ok=1 peer=%u", ip, id);
 }
 
 /* ---- events ---- */
@@ -465,6 +598,29 @@ static void on_text(rtc_peer_t* p, const char* text)
         ngnet_event("webrtc", "action=text_ignored peer=%u connected=%u", p->id, p->connected);
         return;
     }
+    /* a room's friend came with no address (room.c): ICE found it, and
+       bans and the per-address limit read it from now on */
+    if (!p->conn.address[0] && !p->fake) {
+        char remote[96], ip[64];
+        rtcw_remote_address(p->id, remote, sizeof remote);
+        if (remote[0]) {
+            uint8_t ip4[4];
+            host_part(remote, ip, sizeof ip);
+            int v4 = parse_v4(ip, ip4);
+            snprintf(p->conn.address, sizeof p->conn.address, "%s", ip);
+            p->conn.family = v4 ? 4 : 6;
+            memcpy(p->conn.ip4, ip4, 4);
+            if (conn_key_of(ip) != 0) {
+                p->conn.key = conn_key_of(ip);
+            }
+            const char* why = NULL;
+            if (ev.offer != NULL && ev.offer(ev.user, ip, &why) != 0) {
+                ngnet_event("webrtc", "action=refused peer=%u ip=%s why=\"%s\"", p->id, ip, why ? why : "refused");
+                gone(p, 0, "refused");
+                return;
+            }
+        }
+    }
     p->connected = 1;
     ngnet_event("webrtc", "action=connected peer=%u ip=%s data=%lu channels=%u", p->id, p->conn.address, data,
                 p->open_mask);
@@ -487,7 +643,7 @@ static void on_event(rtcw_event_t* e)
             }
             char* sdp = rtcw_local_sdp(p->id);
             if (sdp == NULL) {
-                do_reject(p->master, p->family, p->offer_id, "server error");
+                do_reject(p->offer_id, "server error");
                 gone(p, 0, "no_answer");
                 break;
             }
@@ -495,11 +651,7 @@ static void on_event(rtcw_event_t* e)
             if (getenv("NGNET_RTC_LOG")) {
                 ngnet_info("answer sdp:\n%s", sdp);
             }
-            if (p->master >= 0) {
-                ngnet_master_answer(p->master, p->family, p->offer_id, sdp);
-            } else if (answer_hook != NULL) {
-                answer_hook(p->offer_id, sdp);
-            }
+            do_answer(p->offer_id, sdp);
             ngnet_event("webrtc", "action=answer peer=%u offer=%s after_ms=%llu", p->id, p->offer_id,
                         (unsigned long long) ((ngnet_now_ns() - p->created) / 1000000ULL));
             free(sdp);
@@ -551,7 +703,13 @@ void ngnet_rtc_poll(void)
     if (rtc_port != 0) {
         rtcw_event_t e;
         while (rtcw_poll(&e)) {
-            on_event(&e);
+            if (e.kind == RTCW_INCOMING) {
+                if (e.data != NULL) {
+                    on_direct((const char*) e.data);
+                }
+            } else {
+                on_event(&e);
+            }
             free(e.data);
         }
     }
@@ -564,7 +722,7 @@ void ngnet_rtc_poll(void)
                 gone(p, p->close_event, "server");
             }
         } else if (!p->dead && !p->answered && now - p->created > ANSWER_NS) {
-            do_reject(p->master, p->family, p->offer_id, "the server could not answer in time");
+            do_reject(p->offer_id, "the server could not answer in time");
             gone(p, 0, "answer_timeout");
         } else if (!p->dead && !p->connected && !p->closing && now - p->created > CONNECT_NS) {
             gone(p, 0, "no_connect");
@@ -608,14 +766,10 @@ void ngnet_rtc_stop(void)
 conn_t* ngnet_rtc_test_peer(const char* ip, uint32_t connect_data)
 {
     fake_mode = 1;
-    uint8_t  ip4[4] = {0, 0, 0, 0};
-    unsigned a[4];
-    int      v4 = sscanf(ip, "%u.%u.%u.%u", &a[0], &a[1], &a[2], &a[3]) == 4;
-    for (int i = 0; v4 && i < 4; i++) {
-        ip4[i] = (uint8_t) a[i];
-    }
+    uint8_t         ip4[4];
+    int             v4   = parse_v4(ip, ip4);
     static uint32_t next = 1u << 30;
-    rtc_peer_t*     p    = new_peer(next++, ip, v4, ip4);
+    rtc_peer_t*     p    = new_peer(next++, ip, v4, ip4, conn_key_of(ip));
     p->fake              = 1;
     p->sent_tail         = &p->sent;
     p->open_mask         = 3;

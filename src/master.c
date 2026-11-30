@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 /* The client of the master server (its README is the contract): signed
-   announce every 30 s and on change, over IPv4 and IPv6, one long poll for
-   WebRTC offers, answer/reject, leave on shutdown. Several masters at once.
-   The HTTP is on worker threads (httpc.c); this file only runs on the tick. */
+   announce every 30 s and on change, over IPv4 and IPv6, leave on shutdown.
+   Several masters at once. The master is a list only: it carries no WebRTC
+   signalling (a browser joins a listed server by WebRTC direct from its row's
+   webrtc_port and dtls_fingerprint, a friend joins a room by its code through
+   public relays, room.c), and the join code is never told to it. The HTTP is
+   on worker threads (httpc.c); this file only runs on the tick. */
 #include <arpa/inet.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,12 +16,10 @@
 
 #include "internal.h"
 
-enum { LANE_ANNOUNCE = 1, LANE_POLL, LANE_ANSWER };
+enum { LANE_ANNOUNCE = 1 };
 
 #define PERIOD_NS (30ULL * 1000000000ULL)
 #define CHANGE_NS (5ULL * 1000000000ULL)
-#define RETRY_NS  (5ULL * 1000000000ULL)
-#define POLL_TIMEOUT_S 40
 
 typedef struct
 {
@@ -32,9 +33,6 @@ typedef struct
         char     last_error[96];
         char     state[320];
     } fam[2];
-    uint32_t poll_call;
-    int      poll_family;
-    uint64_t poll_after;
 } master_t;
 
 static struct
@@ -44,7 +42,6 @@ static struct
     int      n;
     master_t m[NGNET_MAX_MASTERS];
     uint64_t hold_until;
-    char     join_code[16];
     int      listed_any;
 } M;
 
@@ -56,11 +53,6 @@ void ngnet_master_hold(unsigned ms)
 uint16_t ngnet_master_game_port(void)
 {
     return M.port;
-}
-
-const char* ngnet_join_code(void)
-{
-    return M.join_code;
 }
 
 int ngnet_master_listed(void)
@@ -185,13 +177,8 @@ static void announce(master_t* m, int mi, int f)
         ngj_free(j);
         free(info);
     }
-    if (c->join_code[0] && wp != 0) {
-        ngjb_raw(&b, ",\"join_code\":");
-        ngjb_str(&b, c->join_code);
-        if (c->unlisted) {
-            ngjb_raw(&b, ",\"unlisted\":true");
-        }
-    }
+    /* the join code is never told to the master: friends find the match
+       through its room on the public relays (room.c) */
     ngjb_raw(&b, "}");
     post(m, LANE_ANNOUNCE, mi * 2 + f, "/v1/announce", b.p, f == 0 ? 4 : 6, 10, 0, &m->fam[f].call);
     m->fam[f].sent = ngnet_now_ns();
@@ -209,12 +196,6 @@ static void on_announced(master_t* m, int f, const nghttp_result_t* r)
             ngnet_info("master %s: listed over IPv%d as %s", m->url, fam, id ? id : "?");
         }
         ngnet_event("master", "action=listed family=%d identifier=%s master=%s", fam, id ? id : "-", m->url);
-        const char* code = ngj_str(j, "join_code");
-        if (code != NULL && strlen(code) == 6) {
-            snprintf(M.join_code, sizeof M.join_code, "%s", code);
-            ngnet_info("Join code: %.3s-%.3s", code, code + 3);
-            ngnet_event("master", "action=join_code code=%s", code);
-        }
         const char* tk = ngj_str(j, "token_key");
         unsigned char raw[48];
         if (tk != NULL && strlen(tk) == 44 && EVP_DecodeBlock(raw, (const unsigned char*) tk, 44) == 33) {
@@ -235,59 +216,6 @@ static void on_announced(master_t* m, int f, const nghttp_result_t* r)
     ngnet_event("master", "action=error call=announce family=%d why=\"%s\"", fam, why);
 }
 
-static void on_poll(master_t* m, int mi, const nghttp_result_t* r)
-{
-    m->poll_call = 0;
-    if (r->status != 200) {
-        char why[96];
-        why_text(r, why, sizeof why);
-        ngnet_event("master", "action=error call=poll family=%d why=\"%s\"", m->poll_family, why);
-        m->poll_after = ngnet_now_ns() + RETRY_NS;
-        return;
-    }
-    ngj_t*       j      = r->body ? ngj_parse(r->body, strlen(r->body)) : NULL;
-    const ngj_t* offers = ngj_get(j, "offers");
-    for (size_t k = 0; k < ngj_count(offers); k++) {
-        const ngj_t* o   = ngj_at(offers, k);
-        const char*  id  = ngj_str(o, "id");
-        const char*  sdp = ngj_str(o, "sdp");
-        const char*  ip  = ngj_str(o, "ip");
-        if (id != NULL && sdp != NULL) {
-            ngnet_rtc_offer(mi, m->poll_family, id, sdp, ip != NULL ? ip : "");
-        }
-    }
-    ngj_free(j);
-}
-
-static void offer_call(int mi, int family, const char* offer_id, const char* type, const char* key, const char* value)
-{
-    if (!M.on || mi < 0 || mi >= M.n) {
-        return;
-    }
-    ngjb_t b = {0};
-    ngjb_printf(&b, "{\"type\":\"%s\",\"offer\":", type);
-    ngjb_str(&b, offer_id);
-    ngjb_printf(&b, ",\"%s\":", key);
-    ngjb_str(&b, value);
-    ngjb_raw(&b, "}");
-    uint32_t id;
-    post(&M.m[mi], LANE_ANSWER, mi, "/v1/answer", b.p, family, 8, 0, &id);
-    if (id == 0) {
-        ngnet_event("master", "action=error call=%s why=queue_full", type);
-    }
-    ngjb_free(&b);
-}
-
-void ngnet_master_answer(int mi, int family, const char* offer_id, const char* sdp)
-{
-    offer_call(mi, family, offer_id, "answer", "sdp", sdp);
-}
-
-void ngnet_master_reject(int mi, int family, const char* offer_id, const char* reason)
-{
-    offer_call(mi, family, offer_id, "reject", "reason", reason);
-}
-
 void ngnet_master_start(uint16_t game_port)
 {
     uint64_t hold = M.hold_until; /* the wait for a classic announce survives the reset */
@@ -298,8 +226,10 @@ void ngnet_master_start(uint16_t game_port)
     if (c->off) {
         return;
     }
-    if (c->join_code[0] == '\0' && c->unlisted) {
-        ngnet_info("master: not listed (unlisted without a join code)");
+    /* a private match: never announced (a join code changes nothing here:
+       its friends come through the match's room, room.c) */
+    if (c->unlisted) {
+        ngnet_info("master: not listed (unlisted)");
         return;
     }
     for (int i = 0; i < c->n_masters; i++) {
@@ -350,27 +280,10 @@ void ngnet_master_tick(void)
         return;
     }
     nghttp_result_t r;
-    for (int mi = 0; mi < M.n; mi++) {
-        (void) mi;
-    }
     while (nghttp_take(LANE_ANNOUNCE, &r)) {
         int mi = r.tag / 2, f = r.tag % 2;
         if (mi < M.n && r.id == M.m[mi].fam[f].call) {
             on_announced(&M.m[mi], f, &r);
-        }
-        free(r.body);
-    }
-    while (nghttp_take(LANE_POLL, &r)) {
-        if (r.tag < M.n && r.id == M.m[r.tag].poll_call) {
-            on_poll(&M.m[r.tag], r.tag, &r);
-        }
-        free(r.body);
-    }
-    while (nghttp_take(LANE_ANSWER, &r)) {
-        if (r.status != 200) {
-            char why[96];
-            why_text(&r, why, sizeof why);
-            ngnet_event("master", "action=error call=answer why=\"%s\"", why);
         }
         free(r.body);
     }
@@ -397,15 +310,6 @@ void ngnet_master_tick(void)
                 snprintf(m->fam[f].state, sizeof m->fam[f].state, "%s", state);
             }
         }
-        if (ngnet_webrtc_port() != 0 && m->poll_call == 0 && now >= m->poll_after &&
-            (m->fam[0].listed || m->fam[1].listed))
-        {
-            m->poll_family = m->fam[0].listed ? 4 : 6;
-            post(m, LANE_POLL, mi, "/v1/poll", "{\"type\":\"poll\"}", m->poll_family, POLL_TIMEOUT_S, 1, &m->poll_call);
-            if (m->poll_call == 0) {
-                m->poll_after = now + RETRY_NS;
-            }
-        }
     }
 }
 
@@ -416,7 +320,7 @@ void ngnet_master_stop(void)
     }
     uint32_t calls[NGNET_MAX_MASTERS][2];
     memset(calls, 0, sizeof calls);
-    nghttp_stop(); /* the long polls end now */
+    nghttp_stop(); /* nothing long is in flight, but whatever is ends now */
     for (int mi = 0; mi < M.n; mi++) {
         for (int f = 0; f < 2; f++) {
             if (M.m[mi].fam[f].listed) {

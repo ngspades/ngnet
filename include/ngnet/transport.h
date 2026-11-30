@@ -7,9 +7,12 @@
  * ngnet, the client side: the one connection to a game server, whatever
  * carries it. A build can carry more than one:
  *  - ENet (transport_enet.c) for a plain address, native builds;
- *  - WebRTC for a join through a master server: by a listed server's id or a
- *    join code. The desktop one (transport_rtc.c, libdatachannel) and the
- *    browser one (transport_web.c + web/ngnet_web.js, Emscripten).
+ *  - WebRTC (transport_connect_endpoint): a friend's room by its join code,
+ *    signalled through public Nostr relays (Atyha: no server of ours sees
+ *    the join), or a listed server by WebRTC direct (its row's address,
+ *    webrtc_port and dtls_fingerprint: no signalling at all). The desktop one
+ *    (transport_rtc.c, libdatachannel; rooms only) and the browser one
+ *    (transport_web.c + web/ngnet_web.js + web/atyha.global.js, Emscripten).
  * The program only calls the transport_* functions and never knows which is
  * under them. Channel 0 is reliable and ordered, channel 1 unreliable; a
  * packet is the same bytes on every carrier. The connect data is opaque: the
@@ -45,18 +48,20 @@ struct transport_event {
    plus an English default text (ngnet_error_string; transport_error) */
 typedef enum {
 	NGNET_ERR_NONE = 0,
-	NGNET_ERR_MASTER_UNREACHED,  /* the master server could not be reached */
-	NGNET_ERR_MASTER_REFUSED,    /* the master server refused the connection */
-	NGNET_ERR_NO_WEBRTC,         /* this device cannot open a WebRTC connection */
+	NGNET_ERR_MASTER_UNREACHED,  /* the master server could not be reached (no join gives it any more) */
+	NGNET_ERR_MASTER_REFUSED,    /* the master server refused the connection (no join gives it any more) */
+	NGNET_ERR_NO_WEBRTC,         /* this device cannot open a WebRTC connection (or the page has no Atyha) */
 	NGNET_ERR_BAD_CODE,          /* that is not a join code */
-	NGNET_ERR_CODE_NOT_FOUND,    /* nobody is playing under that code */
-	NGNET_ERR_NOT_LISTED,        /* the server is not listed any more (404) */
-	NGNET_ERR_NO_BROWSERS,       /* the server takes no WebRTC players (409) */
-	NGNET_ERR_RATE,              /* too many tries: wait a minute (429) */
-	NGNET_ERR_SERVER_REFUSED,    /* the server refused (503); transport_error() has its own reason when it gave one */
-	NGNET_ERR_NO_ANSWER,         /* the server did not answer (504, or no answer in time) */
-	NGNET_ERR_BAD_ENDPOINT,      /* no master or no server id / code */
+	NGNET_ERR_CODE_NOT_FOUND,    /* nobody is playing under that code (Atyha's no_room) */
+	NGNET_ERR_NOT_LISTED,        /* the server is not listed any more (no join gives it any more) */
+	NGNET_ERR_NO_BROWSERS,       /* the server takes no WebRTC players (no join gives it any more) */
+	NGNET_ERR_RATE,              /* too many tries: wait a minute (no join gives it any more) */
+	NGNET_ERR_SERVER_REFUSED,    /* the host refused (Atyha's rejected); transport_error() has its own reason */
+	NGNET_ERR_NO_ANSWER,         /* the server did not answer (Atyha's no_answer, or no connection in time) */
+	NGNET_ERR_BAD_ENDPOINT,      /* no join code nor address/webrtc_port/fingerprint (or this build cannot use them) */
 	NGNET_ERR_RESOLVE,           /* the address could not be resolved */
+	NGNET_ERR_WRONG_PASSWORD,    /* the room has another password (Atyha's wrong_password) */
+	NGNET_ERR_NO_RELAY,          /* no relay could be reached: check the connection (Atyha's no_relay) */
 } ngnet_error_code_t;
 
 /* the English default of a code ("" for NGNET_ERR_NONE), passed through the tr hook when one is set */
@@ -64,13 +69,22 @@ const char* ngnet_error_string(ngnet_error_code_t code);
 /* an optional translator: called with the English text, returns the text to show (may return the same) */
 void ngnet_set_tr(const char* (*tr)(const char* english));
 
-/* where a WebRTC join goes: a master server and either a server of its list or a join code. The library holds no
-   allowlist and no protocol check: whatever the master serves can be joined */
+/* where a WebRTC join goes: a friend's room by its join code, or a listed server by WebRTC direct. The library holds
+   no allowlist and no protocol check. Fill it with designated initializers: { .join_code = "HK4M-7TRW" } */
 typedef struct ngnet_endpoint {
-	const char* master;    /* the master's base URL, "https://host", no trailing slash needed */
-	const char* server_id; /* join a listed server by its row's "id", or */
-	const char* join_code; /* by join code (pasted forms such as "abc-def" are fine) */
-	const char* ice_json;  /* the row's "ice_servers" as JSON text; NULL: a join code asks the master, else STUN only */
+	/* a room (Atyha, public Nostr relays): the code (pasted forms such as "hk4m 7trw" or "ngspades://HK4M-7TRW"
+	   are fine), its password and the application id the host opened it with */
+	const char* join_code;
+	const char* password;  /* the room's password; NULL or "": none */
+	const char* app;       /* Atyha's app id; NULL: NGNET_ROOM_APP ("ngspades") */
+	const char* relays;    /* wss:// URLs separated by spaces; NULL: Atyha's own list */
+	/* WebRTC direct (no join_code): a listed server's row. Browser only: the desktop's libdatachannel C API cannot
+	   set its own ICE credentials, so a native build answers NGNET_ERR_BAD_ENDPOINT */
+	const char* address;     /* the server's address, IPv6 without brackets */
+	int webrtc_port;         /* the row's webrtc_port */
+	const char* fingerprint; /* the row's dtls_fingerprint, "sha-256 AB:CD:..." */
+	/* ICE for a room when its host sends none: the row-style "ice_servers" JSON, else STUN URLs */
+	const char* ice_json;
 	const char* stun;      /* comma separated STUN URLs when there is no ice_json (NULL: stun.l.google.com) */
 	const char* bind_address; /* local address for ICE (desktop WebRTC only; NULL: any) */
 } ngnet_endpoint_t;
@@ -80,9 +94,8 @@ void transport_init(void);
    cannot be used, 0 when no connection could be started, 1 when started: its
    CONNECT or DISCONNECT event follows */
 int transport_connect(const char* host, int port, int channels, uint32_t connect_data);
-/* the same through a master server's WebRTC signalling (selects the WebRTC
-   transport first, as transport_use_webrtc does). -1 for a bad endpoint or a
-   build without WebRTC */
+/* a WebRTC join: a room by its code, or a listed server by WebRTC direct (selects the WebRTC transport first, as
+   transport_use_webrtc does). -1 for a bad endpoint or a build without WebRTC */
 int transport_connect_endpoint(const ngnet_endpoint_t* endpoint, int channels, uint32_t connect_data);
 /* the next event, waiting up to timeout_ms for one natively (the web never
    waits). > 0 when *event was filled */

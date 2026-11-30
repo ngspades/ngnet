@@ -1,15 +1,24 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 /* The desktop's WebRTC transport (libdatachannel's C API), generalised from the
-   game client's transport_rtc.c. The contract with the server is the browser's:
-   two DataChannels, "reliable" (channel 0) and "unreliable" (ordered: false,
-   maxRetransmits: 0, channel 1), made before the offer; no trickle ICE (the
-   offer is posted once gathering is complete); text is control ("connect <n>"
-   from us first, "disconnect <reason>" from the server) and binary is one game
-   packet. Signalling goes through the master the caller names: POST
-   <master>/v1/servers/<id>/offer or <master>/v1/join/<code>/offer. The peer
-   connection and its signalling run on a thread of their own and only queue;
-   the program drains the queue from transport_service. */
+   game client's transport_rtc.c: a friend's room by its join code. The contract
+   with the server is the browser's: two DataChannels, "reliable" (channel 0)
+   and "unreliable" (ordered: false, maxRetransmits: 0, channel 1), made before
+   the offer; no trickle ICE (the offer goes once gathering is complete); text
+   is control ("connect <n>" from us first, "disconnect <reason>" from the
+   server) and binary is one game packet. The signalling goes through Atyha
+   (deps/atyha): public Nostr relays carry the offer and the answer to the room
+   of that code, the code and the room's password authenticate both sides
+   (CPace), and the host's ICE servers come with its reply; no server of ours
+   sees the join. The relays' WebSocket is libdatachannel's own. The peer
+   connection and its signalling run on a thread of their own (Atyha is
+   polled there) and only queue; the program drains the queue from
+   transport_service.
+
+   WebRTC direct (a listed server's address, webrtc_port, fingerprint) is the
+   browser's only: it needs our offer's ICE username and password set to one
+   string, which libdatachannel's C API cannot do (its C++ LocalDescriptionInit
+   can); a native build answers NGNET_ERR_BAD_ENDPOINT. */
 
 #ifdef NGNET_CLIENT_WEBRTC
 
@@ -20,6 +29,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#include <atyha.h>
 
 #include "internal.h"
 #include "ngnet/p2p.h"
@@ -35,9 +46,10 @@ static struct {
 	volatile int stop;
 	volatile int ended;
 	uint32_t connect_data;
-	char master[256];
-	char server_id[64];
-	char code[8];
+	char code[16];
+	char password[256];
+	char app[72];
+	char relays[1024];
 	char ice_json[2048];
 	char stun[512];
 	char bind[64];
@@ -167,66 +179,63 @@ static const char* sdp_read(int pc, uint64_t wait)
 	return NULL;
 }
 
-static int status_error(long status, const ngj_t* body_json, int lookup)
+/* the room's next event of the kind wanted (ATYHA_EV_NEED_OFFER, then ATYHA_EV_ANSWER): 0 when it came, -1 when the
+   join failed (the error set) or the program gave up. Atyha keeps its own deadlines (spec 7.1): this only pumps it */
+static int room_wait(atyha_joiner* joiner, atyha_event_type want, atyha_event* ev)
 {
-	if(status == 404)
-		return lookup ? NGNET_ERR_CODE_NOT_FOUND : NGNET_ERR_NOT_LISTED;
-	if(status == 409)
-		return NGNET_ERR_NO_BROWSERS;
-	if(status == 429)
-		return NGNET_ERR_RATE;
-	if(status == 503) {
-		const char* why = ngj_str(body_json, "error");
-		set_error(NGNET_ERR_SERVER_REFUSED, why);
-		return NGNET_ERR_SERVER_REFUSED;
+	for(;;) {
+		if(conn.stop) {
+			atyha_joiner_cancel(joiner);
+			return -1;
+		}
+		while(atyha_joiner_poll(joiner, atyha_now_ms(), ev)) {
+			if(ev->type == want)
+				return 0;
+			if(ev->type == ATYHA_EV_LOG) {
+				ngnet_event("net", "action=room_log text=\"%s\"", ev->text ? ev->text : "");
+				continue;
+			}
+			if(ev->type != ATYHA_EV_ERROR)
+				continue;
+			switch(ev->error) {
+				case ATYHA_ERR_BAD_CODE: set_error(NGNET_ERR_BAD_CODE, ""); break;
+				case ATYHA_ERR_NO_RELAY: set_error(NGNET_ERR_NO_RELAY, ""); break;
+				case ATYHA_ERR_NO_ROOM: set_error(NGNET_ERR_CODE_NOT_FOUND, ""); break;
+				case ATYHA_ERR_WRONG_PASSWORD: set_error(NGNET_ERR_WRONG_PASSWORD, ""); break;
+				case ATYHA_ERR_REJECTED: set_error(NGNET_ERR_SERVER_REFUSED, ev->reason); break;
+				case ATYHA_ERR_CANCELLED: break;
+				default: set_error(NGNET_ERR_NO_ANSWER, ""); break;
+			}
+			ngnet_event("net", "action=room_failed code=%s error=%s", conn.code, atyha_error_name(ev->error));
+			return -1;
+		}
+		ngnet_sleep_ms(20);
 	}
-	if(status == 504)
-		return NGNET_ERR_NO_ANSWER;
-	if(status <= 0)
-		return NGNET_ERR_MASTER_UNREACHED;
-	return NGNET_ERR_MASTER_REFUSED;
 }
 
-static void* worker(void* arg)
+static void room_free(atyha_joiner* joiner, atyha_ws_backend* ws)
 {
-	unsigned g = gen_of(arg);
-	int pc = -1;
-	const char* why = "closed";
-	char* ice_text = NULL;
-	char url[600];
-	ngnet_info("webrtc: worker %u start", g);
+	if(joiner != NULL)
+		atyha_joiner_destroy(joiner);
+	ngnet_atyha_transport_free(ws);
+}
 
-	/* 1. a join code: the master tells who holds it (and the ICE servers of its row) */
-	if(conn.code[0]) {
-		snprintf(url, sizeof(url), "%s/v1/join/%s", conn.master, conn.code);
-		char* body = NULL;
-		long status = nghttp_sync("GET", url, NULL, 10, &body, NULL, 0, &conn.stop);
-		ngj_t* row = status == 200 && body ? ngj_parse(body, strlen(body)) : NULL;
-		if(row == NULL || !ngj_str(row, "id")) {
-			ngj_t* j = body ? ngj_parse(body, strlen(body)) : NULL;
-			int code = status == 200 ? NGNET_ERR_MASTER_REFUSED : status_error(status, j, 1);
-			if(code != NGNET_ERR_SERVER_REFUSED)
-				set_error((ngnet_error_code_t)code, "");
-			ngj_free(j);
-			ngj_free(row);
-			free(body);
-			end(g, 0);
-			why = "lookup_refused";
-			goto out;
+/* the ICE servers: the host's (from its reply), else the endpoint's ice_json, else its STUN list */
+static int ice_list(const atyha_event* ev, char** ice)
+{
+	int n_ice = 0;
+	for(int k = 0; ev->ice != NULL && k < ev->ice_count; k++) {
+		for(int u = 0; u < ev->ice[k].url_count && n_ice < RTC_MAX_ICE; u++) {
+			char url[600];
+			if(atyha_ice_url_libdatachannel(&ev->ice[k], u, url, sizeof(url)) >= sizeof(url))
+				continue;
+			ice[n_ice] = strdup(url);
+			if(ice[n_ice])
+				n_ice++;
 		}
-		const ngj_t* ice = ngj_get(row, "ice_servers");
-		if(ice && ice->type == NGJ_ARR && ngj_count(ice) > 0 && ice->rawlen < sizeof(conn.ice_json))
-			snprintf(conn.ice_json, sizeof(conn.ice_json), "%.*s", (int)ice->rawlen, ice->raw);
-		ngj_free(row);
-		free(body);
-		snprintf(url, sizeof(url), "%s/v1/join/%s/offer", conn.master, conn.code);
-	} else {
-		snprintf(url, sizeof(url), "%s/v1/servers/%s/offer", conn.master, conn.server_id);
 	}
-
-	/* 2. the peer connection, the channels inside it */
-	char* ice[RTC_MAX_ICE];
-	int n_ice = conn.ice_json[0] ? ngnet_ice_urls_from_json(conn.ice_json, ice, RTC_MAX_ICE) : 0;
+	if(n_ice == 0 && conn.ice_json[0])
+		n_ice = ngnet_ice_urls_from_json(conn.ice_json, ice, RTC_MAX_ICE);
 	if(n_ice == 0) {
 		char copy[512];
 		snprintf(copy, sizeof(copy), "%s", conn.stun[0] ? conn.stun : RTC_STUN_DEFAULT);
@@ -240,6 +249,46 @@ static void* worker(void* arg)
 			p = comma ? comma + 1 : NULL;
 		}
 	}
+	return n_ice;
+}
+
+static void* worker(void* arg)
+{
+	unsigned g = gen_of(arg);
+	int pc = -1;
+	const char* why = "closed";
+	atyha_ws_backend* ws = NULL;
+	atyha_joiner* joiner = NULL;
+	ngnet_atyha_relays_t relays;
+	ngnet_info("webrtc: worker %u start code=%s", g, conn.code);
+
+	/* 1. the room: Atyha finds the host through public relays, checks the code and the password (CPace) and hands
+	   over the host's ICE servers. No server of ours is asked anything */
+	atyha_join_config jc;
+	memset(&jc, 0, sizeof(jc));
+	jc.app = conn.app;
+	jc.code = conn.code;
+	jc.password = conn.password;
+	jc.timeout_ms = ngnet_atyha_timeout();
+	if(ngnet_atyha_transport(&jc.transport, &ws, conn.relays, &relays))
+		joiner = atyha_joiner_create(&jc);
+	if(joiner == NULL) {
+		set_error(NGNET_ERR_NO_WEBRTC, "");
+		end(g, 0);
+		why = "no_joiner";
+		goto out;
+	}
+	atyha_event ev;
+	if(room_wait(joiner, ATYHA_EV_NEED_OFFER, &ev) < 0) {
+		end(g, 0);
+		why = "room";
+		goto out;
+	}
+	ngnet_event("net", "action=room_found code=%s ice=%d", conn.code, ev.ice_count);
+
+	/* 2. the peer connection, the channels inside it */
+	char* ice[RTC_MAX_ICE];
+	int n_ice = ice_list(&ev, ice);
 	rtcInitLogger(getenv("NGNET_RTC_LOG") ? RTC_LOG_DEBUG : RTC_LOG_ERROR, rtc_log);
 	rtcConfiguration config;
 	memset(&config, 0, sizeof(config));
@@ -279,31 +328,17 @@ static void* worker(void* arg)
 		rtcSetMessageCallback(conn.dc[k], on_message);
 	}
 
-	/* 3. the offer, every candidate in it, posted; the answer set */
+	/* 3. the offer, every candidate in it, through the room; the host's answer set */
 	const char* sdp_local = sdp_read(pc, 5000);
 	int ok = 0;
-	if(sdp_local) {
-		ngjb_t b = {0};
-		ngjb_raw(&b, "{\"sdp\":");
-		ngjb_str(&b, sdp_local);
-		ngjb_raw(&b, "}");
-		char* body = NULL;
-		long status = nghttp_sync("POST", url, b.p, 20, &body, NULL, 0, &conn.stop);
-		ngjb_free(&b);
-		ngj_t* j = body ? ngj_parse(body, strlen(body)) : NULL;
-		const char* answer = status == 200 ? ngj_str(j, "sdp") : NULL;
-		if(answer && *answer && rtcSetRemoteDescription(pc, answer, "answer") == RTC_ERR_SUCCESS)
-			ok = 1;
-		else {
-			int code = status == 200 ? NGNET_ERR_MASTER_REFUSED : status_error(status, j, 0);
-			if(code != NGNET_ERR_SERVER_REFUSED)
-				set_error((ngnet_error_code_t)code, "");
-		}
-		ngj_free(j);
-		free(body);
-	}
+	if(sdp_local && atyha_joiner_set_offer(joiner, sdp_local) == 0 && room_wait(joiner, ATYHA_EV_ANSWER, &ev) == 0)
+		ok = rtcSetRemoteDescription(pc, ev.sdp, "answer") == RTC_ERR_SUCCESS;
+	/* the signalling is over either way: the relays are let go */
+	room_free(joiner, ws);
+	joiner = NULL;
+	ws = NULL;
 	if(!ok) {
-		if(error_code == NGNET_ERR_NONE)
+		if(error_code == NGNET_ERR_NONE && !conn.stop)
 			set_error(NGNET_ERR_NO_ANSWER, "");
 		end(g, 0);
 		why = "offer";
@@ -338,7 +373,7 @@ static void* worker(void* arg)
 		ngnet_sleep_ms(50);
 	why = conn.stop ? "stopped" : "closed";
 out:
-	free(ice_text);
+	room_free(joiner, ws);
 	if(pc >= 0)
 		rtcDeletePeerConnection(pc);
 	pthread_mutex_lock(&mu);
@@ -354,14 +389,15 @@ out:
 static int tc_rtc_connect_endpoint(const ngnet_endpoint_t* ep, int channels, uint32_t connect_data)
 {
 	(void)channels;
-	if(ep == NULL || !ep->master || !*ep->master || (!ep->server_id && !ep->join_code)) {
+	if(ep == NULL || !ep->join_code || !*ep->join_code) {
+		/* WebRTC direct (address, webrtc_port, fingerprint) included: the C API cannot set our ICE credentials */
 		set_error(NGNET_ERR_BAD_ENDPOINT, "");
 		return -1;
 	}
 	transport_reset();
 	set_error(NGNET_ERR_NONE, "");
-	char code[8] = "";
-	if(ep->join_code && *ep->join_code && !p2p_code_norm(ep->join_code, code, sizeof(code))) {
+	char code[16] = "";
+	if(!p2p_code_norm(ep->join_code, code, sizeof(code))) {
 		set_error(NGNET_ERR_BAD_CODE, "");
 		return -1;
 	}
@@ -379,12 +415,10 @@ static int tc_rtc_connect_endpoint(const ngnet_endpoint_t* ep, int channels, uin
 	conn.pc = 0;
 	conn.dc[0] = conn.dc[1] = 0;
 	conn.connect_data = connect_data;
-	size_t n = strlen(ep->master);
-	while(n > 0 && ep->master[n - 1] == '/')
-		n--;
-	snprintf(conn.master, sizeof(conn.master), "%.*s", (int)n, ep->master);
-	snprintf(conn.server_id, sizeof(conn.server_id), "%s", code[0] ? "" : (ep->server_id ? ep->server_id : ""));
 	snprintf(conn.code, sizeof(conn.code), "%s", code);
+	snprintf(conn.password, sizeof(conn.password), "%s", ep->password ? ep->password : "");
+	snprintf(conn.app, sizeof(conn.app), "%s", ep->app && *ep->app ? ep->app : NGNET_ROOM_APP);
+	snprintf(conn.relays, sizeof(conn.relays), "%s", ep->relays ? ep->relays : "");
 	snprintf(conn.ice_json, sizeof(conn.ice_json), "%s", ep->ice_json ? ep->ice_json : "");
 	snprintf(conn.stun, sizeof(conn.stun), "%s", ep->stun ? ep->stun : "");
 	snprintf(conn.bind, sizeof(conn.bind), "%s", ep->bind_address ? ep->bind_address : "");
@@ -402,7 +436,7 @@ static int tc_rtc_connect(const char* host, int port, int channels, uint32_t con
 {
 	(void)host, (void)port, (void)channels, (void)connect_data;
 	set_error(NGNET_ERR_BAD_ENDPOINT, "");
-	return -1; /* a WebRTC join has no address: transport_connect_endpoint */
+	return -1; /* a WebRTC join has no host and port: transport_connect_endpoint */
 }
 
 static struct timespec deadline(uint64_t ms)
@@ -493,7 +527,7 @@ static void tc_rtc_disconnect(uint32_t reason)
 	int pc = conn.pc;
 	pthread_mutex_unlock(&mu);
 	if(pc > 0)
-		rtcClose(pc); /* its end pushes our DISCONNECT back */
+		rtcClosePeerConnection(pc); /* its end pushes our DISCONNECT back */
 }
 
 /* a new generation first, so the close's own callbacks queue nothing, then every queued event freed */
@@ -506,7 +540,7 @@ static void forget(void)
 	int pc = conn.pc;
 	pthread_mutex_unlock(&mu);
 	if(pc > 0)
-		rtcClose(pc);
+		rtcClosePeerConnection(pc);
 }
 
 static void tc_rtc_disconnect_now(uint32_t reason)

@@ -64,6 +64,9 @@ int ngnet_list_parse(const char* json, size_t length, const char* master, ngnet_
 		r.players_max = (int)ngj_num(e, "players_max", 0);
 		r.last_updated = (long)ngj_num(e, "last_updated", 0);
 		r.webrtc = ngj_bool(e, "webrtc", 0);
+		r.webrtc_port = (int)ngj_num(e, "webrtc_port", 0);
+		if(r.webrtc_port < 0 || r.webrtc_port > 65535)
+			r.webrtc_port = 0;
 		char* info = NULL;
 		char* ice = NULL;
 		const ngj_t* v = ngj_get(e, "info");

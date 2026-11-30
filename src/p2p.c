@@ -2,12 +2,13 @@
 /* Copyright (c) 2026 ngspades contributors */
 /* The match's join code, the way a player runs its own multiplayer for
    its friends with no port to forward: the host shows it,
-   a friend types or pastes it and the join finds the host's machine. The
-   code is six letters and digits, shown as `XXX - XXX`, and its letters
-   and digits are only the ones nobody misreads: no I, L, O, Q, 0 or 1
-   (the rest of it the master refuses). Everything a player may read of
-   it goes through the game's own language texts, never as a technical
-   word */
+   a friend types or pastes it and the join finds the host's machine
+   through public relays (Atyha, github.com/ngspades/atyha: its
+   spec/atyha-v1.md section 3 is the rule here, deps/atyha). The code is
+   eight letters and digits, shown as `XXXX - XXXX`, and its letters and
+   digits are only the ones nobody misreads: no I, L, O, Q, G, S, 0, 1, 2,
+   6 or 8. Everything a player may read of it goes through the game's own
+   language texts, never as a technical word */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,20 +32,18 @@
 #include "ngnet/p2p.h"
 
 enum {
-	/* the code's length and the separators: XXX-XXX, spaces to spare */
-	P2P_CODE_LENGTH = 6,
-	P2P_HALF = 3,
+	/* the code's length: XXXX-XXXX */
+	P2P_CODE_LENGTH = 8,
 };
+
+/* Atyha's alphabet (ATYHA_ALPHABET) */
+static const char p2p_alphabet[] = "ABCDEFHJKMNPRTUVWXYZ34579";
 
 /* what a code may hold, as the pasted one reads: every message may be
    either hand */
 static int p2p_code_char(char c) {
 	c = (char)(c >= 'a' && c <= 'z' ? c - 32 : c);
-	if((c >= 'A' && c <= 'Z') && c != 'I' && c != 'L' && c != 'O' && c != 'Q')
-		return 1;
-	if(c >= '2' && c <= '9')
-		return 1;
-	return 0;
+	return c != 0 && strchr(p2p_alphabet, c) != NULL;
 }
 
 /* "ngspades://" at c, in any case: a room link (the game's desktop builds
@@ -59,13 +58,26 @@ static int p2p_link_scheme(const char* c) {
 	return 1;
 }
 
-/* the master's rule (its README): "ABC-DEF", "ABC DEF", "ABCDEF" and
-   "abc-def" are the same code; 0 when it is not one */
+static int p2p_space(char c) {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+/* Atyha's rule: "ABCD-EFHJ", "ABCD EFHJ", "ABCDEFHJ", "abcd-efhj" and
+   "ngspades://ABCD-EFHJ/" are the same code; 0 when it is not one */
 int p2p_code_norm(const char* pasted, char* out, size_t size_out) {
-	if(out == NULL || size_out < P2P_CODE_LENGTH + 1 || pasted == NULL)
+	if(out == NULL || size_out < P2P_CODE_LENGTH + 1 || pasted == NULL) {
+		if(out != NULL && size_out > 0)
+			out[0] = 0;
 		return 0;
+	}
+	out[0] = 0;
 	size_t n = 0;
-	for(const char* c = pasted; *c && n < size_out - 1; c++) {
+	const char* end = pasted + strlen(pasted);
+	while(p2p_space(*pasted))
+		pasted++;
+	while(end > pasted && p2p_space(end[-1]))
+		end--;
+	for(const char* c = pasted; c < end; c++) {
 		/* a code may be told apart even in whatever message a friend
 		   sent: the separators and a link's ngspades:// are out
 		   (a trailing slash too: a browser may add one) */
@@ -73,16 +85,20 @@ int p2p_code_norm(const char* pasted, char* out, size_t size_out) {
 			continue;
 		/* strncmp, not memcmp: it stops at the text's end, and a pasted
 		   text shorter than the scheme was read past its NUL */
-		if(p2p_link_scheme(c)) {
+		if(end - c >= 11 && p2p_link_scheme(c)) {
 			c += 10;
 			continue;
 		}
-		if(!p2p_code_char(*c))
+		if(!p2p_code_char(*c) || n >= P2P_CODE_LENGTH) {
+			out[0] = 0;
 			return 0;
+		}
 		out[n++] = (char)(*c >= 'a' && *c <= 'z' ? *c - 32 : *c);
 	}
-	if(n != P2P_CODE_LENGTH)
+	if(n != P2P_CODE_LENGTH) {
+		out[0] = 0;
 		return 0;
+	}
 	out[n] = 0;
 	return 1;
 }
@@ -90,11 +106,11 @@ int p2p_code_norm(const char* pasted, char* out, size_t size_out) {
 /* any text whose first non-separators make a code: the server list's
    address box takes one as well (a player pastes it there) */
 int p2p_code_loose(const char* pasted, char* out, size_t size_out) {
-	/* the code, alone or leading a plain text: "ABC-DEF" or "ABC" */
+	/* the code, alone or as a link: "ABCD-EFHJ", "ngspades://ABCD-EFHJ" */
 	return p2p_code_norm(pasted, out, size_out);
 }
 
-/* draws it as a friend reads it out on the phone: `XXX - XXX`,
+/* draws it as a friend reads it out on the phone: `XXXX - XXXX`,
    space-hyphen-space in the middle */
 void p2p_code_display(const char* code, char* out, size_t size_out) {
 	if(code == NULL || strlen(code) != P2P_CODE_LENGTH) {
@@ -102,7 +118,7 @@ void p2p_code_display(const char* code, char* out, size_t size_out) {
 			out[0] = 0;
 		return;
 	}
-	snprintf(out, size_out, "%c%c%c - %c%c%c", code[0], code[1], code[2], code[3], code[4], code[5]);
+	snprintf(out, size_out, "%.4s - %.4s", code, code + 4);
 }
 
 /* the client picks the code and hands it over with the server (its
@@ -137,11 +153,10 @@ static int p2p_os_random(unsigned char* buf, size_t n) {
 }
 
 const char* p2p_code_generate(void) {
-	/* exactly the master's own clear letters and digits, and one step
-	   stricter (no G, S, 2, 6, 8): always checked below, so a character
-	   the master would refuse can never reach the wire */
-	static const char alphabet[] = "ABCDEFHJKMNPRTUVWXYZ34579";
-	enum { ALPHABET = sizeof(alphabet) - 1 };
+	/* Atyha's alphabet: always checked below, so a character the other
+	   side would refuse can never be shown */
+	static const char* alphabet = p2p_alphabet;
+	enum { ALPHABET = sizeof(p2p_alphabet) - 1 };
 	/* a byte at or over the largest multiple of the alphabet is thrown
 	   away: taken modulo, the first letters would come up more often */
 	enum { BYTE_LIMIT = 256 - 256 % ALPHABET };
