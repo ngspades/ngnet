@@ -37,8 +37,10 @@ const char* ngnet_error_string(ngnet_error_code_t code)
         case NGNET_ERR_RATE: e = "Too many tries: wait a minute"; break;
         case NGNET_ERR_SERVER_REFUSED: e = "The server refused the connection"; break;
         case NGNET_ERR_NO_ANSWER: e = "The server did not answer"; break;
-        case NGNET_ERR_BAD_ENDPOINT: e = "No master server or server given"; break;
+        case NGNET_ERR_BAD_ENDPOINT: e = "No join code or server given"; break;
         case NGNET_ERR_RESOLVE: e = "The address could not be resolved"; break;
+        case NGNET_ERR_WRONG_PASSWORD: e = "Wrong password"; break;
+        case NGNET_ERR_NO_RELAY: e = "No relay could be reached: check the connection"; break;
         default: e = "Connection failed"; break;
     }
     return tr(e);
@@ -179,7 +181,7 @@ float transport_connect_wait(void)
 {
 #ifdef NGNET_CLIENT_WEBRTC
     if (driver == &transport_rtc_native_impl) {
-        return 16.0F;
+        return 45.0F; /* a room: up to 25 s to find the host, then the answer, ICE and DTLS */
     }
 #endif
     return 2.5F;

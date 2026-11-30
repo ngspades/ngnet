@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: MIT
 set(NGNET_TEST_INCLUDES ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include)
+if(NOT NGNET_WEBRTC)
+    add_compile_definitions(NGNET_NO_WEBRTC) # internal.h leaves Atyha out
+endif()
 function(ngnet_test name)
     add_executable(${name} ${name}.c)
     target_include_directories(${name} PRIVATE ${NGNET_TEST_INCLUDES})
@@ -30,6 +33,26 @@ if(NGNET_CLIENT AND NGNET_SHIM)
     add_test(NAME test_client_enet COMMAND test_client_enet)
 endif()
 
+# rooms by join code (Atyha) and WebRTC direct, real WebRTC on loopback; no master
+if(NGNET_WEBRTC AND NGNET_CLIENT)
+    add_executable(test_room test_room.c)
+    target_include_directories(test_room PRIVATE ${NGNET_TEST_INCLUDES})
+    target_link_libraries(test_room PRIVATE ngnet)
+    # Atyha's in-memory hub in place of the relays
+    add_test(NAME test_room COMMAND test_room)
+    set_tests_properties(test_room PROPERTIES TIMEOUT 120)
+    # the same over the public Nostr relays: skipped (77) unless NGNET_LIVE_RELAYS=1
+    add_test(NAME test_room_live COMMAND test_room live)
+    set_tests_properties(test_room_live PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()
+if(NGNET_WEBRTC)
+    add_executable(test_direct test_direct.cpp)
+    target_include_directories(test_direct PRIVATE ${NGNET_TEST_INCLUDES})
+    target_link_libraries(test_direct PRIVATE ngnet)
+    add_test(NAME test_direct COMMAND test_direct)
+    set_tests_properties(test_direct PROPERTIES TIMEOUT 120)
+endif()
+
 # against the real master (Go): tests/run_master.sh starts it, runs the test, stops it. Skipped (77) without Go or the
 # master's checkout: NGNET_MASTER_DIR (a checkout of the master server repository) or NGNET_MASTER_BIN (a built binary)
 add_executable(test_e2e test_e2e.c)
@@ -38,12 +61,15 @@ target_link_libraries(test_e2e PRIVATE ngnet)
 add_test(NAME test_e2e COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run_master.sh $<TARGET_FILE:test_e2e>)
 set_tests_properties(test_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 
-add_executable(test_e2e_shim test_e2e_shim.c)
-target_include_directories(test_e2e_shim PRIVATE ${NGNET_TEST_INCLUDES} ${NGNET_ENET_INCLUDES})
-target_compile_options(test_e2e_shim PRIVATE -include ngnet/enet.h)
-target_link_libraries(test_e2e_shim PRIVATE ngnet)
-add_test(NAME test_e2e_shim COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run_master.sh $<TARGET_FILE:test_e2e_shim>)
-set_tests_properties(test_e2e_shim PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+# the shim's friend joins its room: WebRTC and the client
+if(NGNET_WEBRTC AND NGNET_CLIENT)
+    add_executable(test_e2e_shim test_e2e_shim.c)
+    target_include_directories(test_e2e_shim PRIVATE ${NGNET_TEST_INCLUDES} ${NGNET_ENET_INCLUDES})
+    target_compile_options(test_e2e_shim PRIVATE -include ngnet/enet.h)
+    target_link_libraries(test_e2e_shim PRIVATE ngnet)
+    add_test(NAME test_e2e_shim COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run_master.sh $<TARGET_FILE:test_e2e_shim>)
+    set_tests_properties(test_e2e_shim PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+endif()
 
 # the header-only Lua binding, against whatever Lua the machine has (5.1 to 5.4)
 find_package(Lua QUIET)

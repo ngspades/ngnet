@@ -1,0 +1,3 @@
+[submodule "deps/atyha"]
+	path = deps/atyha
+	url = https://github.com/ngspades/atyha

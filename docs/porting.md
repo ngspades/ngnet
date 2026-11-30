@@ -25,7 +25,7 @@ Old symbol on the left, new one on the right. "stays" means the code is the game
 | `server_conn_receive(server, conn, data, len)` | `ngnet_server_events_t.receive(user, conn, channel, data, len)` (the channel is new: 0 reliable, 1 unreliable) |
 | `server_conn_closed(server, conn)` | `ngnet_server_events_t.closed(user, conn)` |
 | `server_conn_in_use(server, conn)` | `ngnet_server_events_t.in_use(user, conn)` |
-| the ban and full checks in `webrtc_offer` (`player_banned`, `num_players >= max_players`) | `ngnet_server_events_t.offer(user, ip, &reason)`: return non zero to reject, `*reason` is shown to the player |
+| the ban and full checks in `webrtc_offer` and `_direct` (`player_banned`, `num_players >= max_players`) | `ngnet_server_events_t.offer(user, ip, &reason)`: return non zero to reject. Called for a WebRTC direct join with its address at the first STUN request (no reason reaches the browser), for a room's offer with `ip ""` (the reason goes back to the friend), and again for that friend with its ICE address at `connect` (bans) |
 | `user` | `server` goes in `events.user` |
 | `conn_key_of`, `conn_ipv6_prefix` | same names, now in the library (`ngnet/conn.h`) |
 | `conn_count_from(key, except)` | `conn_enet_count_from(...) + ngnet_server_count_from(key, except)` |
@@ -36,13 +36,15 @@ Old symbol on the left, new one on the right. "stays" means the code is the game
 
 | before | now |
 | --- | --- |
-| `webrtc_start(server)` + `master_start(server)` | `ngnet_server_start(game_port, &events)` after the `ngnet_set(...)` calls below |
-| `webrtc_poll(server)` + `master_tick(server)` (every tick) | `ngnet_service()` |
-| `webrtc_stop()` + `master_stop()` | `ngnet_server_stop()` |
+| `webrtc_start(server)` + `room_start(server)` + `master_start(server)` | `ngnet_server_start(game_port, &events)` after the `ngnet_set(...)` calls below |
+| `webrtc_poll(server)` + `room_poll(server)` + `master_tick(server)` (every tick) | `ngnet_service()` |
+| `webrtc_stop()` + `room_stop()` + `master_stop()` | `ngnet_server_stop()` |
+| `Net/Room.c` (Atyha host), `rtcw_direct_listen` / `_direct` (WebRTC direct) | in the library (`src/room.c`, `src/rtcsrv.c`, `src/rtcpeer.cpp`); `ngnet_room_state()`, `ngnet_join_code()` |
 | `webrtc_port()` | `ngnet_webrtc_port()` |
-| `webrtc_fingerprint()`, `webrtc_ice_servers()`, `master_answer/reject`, `webrtc_offer` | internal now |
+| `webrtc_fingerprint()`, `webrtc_ice_servers()`, `room_answer/reject`, `webrtc_offer` | internal now (the certificate's fingerprint is logged at start: `WebRTC certificate: sha-256 ...`) |
 | `webrtc_count_from` | `ngnet_server_count_from` |
-| the `[master] enabled=false`, `SP_MASTER=0`, `listen_private && !join_code`, 0.75 profile with a join code | the game decides not to call `ngnet_server_start`, or `ngnet_set("off", "1")` |
+| the `[master] enabled=false`, `SP_MASTER=0`, 0.75 profile with a join code | the game decides not to call `ngnet_server_start`, or `ngnet_set("off", "1")` / `ngnet_set("master", "-")` |
+| `listen_private` (a listen server off the list) | `ngnet_set("unlisted", "1")`: never announced, join code or not |
 | `[webrtc] enabled` / `SP_WEBRTC_ENABLED`, `server->join_code` forcing it on | the game decides whether to call `ngnet_server_start` |
 | IPv6 browsers taken, announce over IPv6 | `ngnet_set("ipv6", "1")`: the library is IPv4 only by default |
 | `LOG_*` of the library | `ngnet_set_log(fn)` (`ngnet/host.h`): levels `NGNET_LOG_INFO/WARN/ERROR` |
@@ -62,7 +64,7 @@ Old symbol on the left, new one on the right. "stays" means the code is the game
 | `[master] country` | `ngnet_set("country", ...)` |
 | `[master] connect_tokens`, `SP_CONNECT_TOKENS` | the game's policy |
 | the announce fields (`server_name`, `map_name`, mode, protocol, players, `ping_info(server)`, the 0.75 cap of 32) | `ngnet_set_info(&(ngnet_info_t){name, map, mode, protocol, players_current, players_max, info_json})`, called when they change (it is cheap; the announce is sent on change). `info_json` = `ping_info()` serialised. Protocol is any short string (`"1.0"`, `"0.75"`) |
-| `join_code`, `listen_private` | `ngnet_set("join_code", code)`, `ngnet_set("unlisted", "1")` |
+| `--join-code`, `SP_JOIN_PASSWORD` | `ngnet_set("join_code", code)`, `ngnet_set("join_password", pw)` (or `NGNET_JOIN_PASSWORD`; ngnet reads no `SP_*`: the game passes it on). Also `room_app` (default `ngspades`) and `relays` |
 | `master_token_needed(conn)` | the game's, built on `ngnet_master_listed()` and `ngnet_master_token_trusted(120)` |
 | `master_token_check(...)` | `ngnet_master_token_check(nonce, nlen, cert, clen, sig, slen, &why)` |
 | `master_stop()` waits 3 s for `leave` | the same inside `ngnet_server_stop()` |
@@ -91,19 +93,20 @@ content, `EnetConn.c` sampling, the connect token *policy*.
 | `transport_use_address()` | same |
 | `transport_use_code()` | `transport_use_webrtc()` (0 when the build has none) |
 | `transport_has_code_join()` | `transport_has_webrtc()` |
-| `transport_connect(code, 0, 2, P10_CONNECT_MAGIC)` after `transport_use_code()` | `transport_connect_endpoint(&(ngnet_endpoint_t){.master = base, .join_code = code}, 2, connect_data)` |
-| browser: `transport_connect(host, port, ...)` resolving the id with `master_find_id/_master/_ice` | the game finds the row, then `transport_connect_endpoint(&(ngnet_endpoint_t){.master = row.master, .server_id = row.id, .ice_json = row.ice_json}, channels, connect_data)`. The library holds **no allowlist and no connect data check** (drop `P10_CONNECT_MAGIC` / `VERSION_075` / `VERSION_076` tests and the "Only our servers can be joined" refusal: the game decides before calling) |
-| `SP_STUN` | `ngnet_endpoint_t.stun` (comma separated), used when the row gives no `ice_json` |
-| `tr("The master server could not be reached")` etc. | `transport_error_code()` (`NGNET_ERR_*`) and `transport_error()` (English; the server's own `503` reason, e.g. "server full", is passed as it came). Set `ngnet_set_tr(tr)` to translate the defaults, or switch on the code |
+| `transport_connect(code, 0, 2, P10_CONNECT_MAGIC)` after `transport_use_code()`, `transport_code_password()` | `transport_connect_endpoint(&(ngnet_endpoint_t){.join_code = code, .password = pw}, 2, connect_data)` (Atyha; browser and desktop) |
+| `transport_code_mark_wrong_password()` | the game's, on `transport_error_code() == NGNET_ERR_WRONG_PASSWORD` |
+| browser: `transport_connect(host, port, ...)` with `master_find_direct` (`webrtc_port`, `dtls_fingerprint`) | the game finds the row, then `transport_connect_endpoint(&(ngnet_endpoint_t){.address = host, .webrtc_port = row.webrtc_port, .fingerprint = row.dtls_fingerprint}, channels, connect_data)` (WebRTC direct, browser only). The library holds **no allowlist and no connect data check** (drop `P10_CONNECT_MAGIC` / `VERSION_075` / `VERSION_076` tests and the "Only our servers can be joined" refusal: the game decides before calling) |
+| `SP_STUN` | `ngnet_endpoint_t.stun` (comma separated), used when a room's host gives no ICE servers |
+| `tr("Wrong password")`, `tr("No relay could be reached: check the connection")` etc. | `transport_error_code()` (`NGNET_ERR_*`, with `NGNET_ERR_WRONG_PASSWORD` and `NGNET_ERR_NO_RELAY`) and `transport_error()` (English; the host's own refusal, e.g. "server full", is passed as it came). Set `ngnet_set_tr(tr)` to translate the defaults, or switch on the code |
 | `transport_error()` | same, plus `transport_error_code()` |
 | `transport_connect_wait()` | same |
 | `transport_use_demo()`, `transport_demo_impl`, `demo_record_*` in `transport_service` | `transport_use_impl(&transport_demo_impl, "demo")` and `transport_set_observer(fn, user)` (called for every event from a real connection: record there). `transport_use_worker()`: `transport_use_impl(&transport_worker_impl, "worker")`; `struct transport_impl` gained `connect_endpoint` (NULL) and `error_code`/`error_detail` in place of `error` |
 | `transport_enet.c` with `netaddr_*` (dual stack resolve, `netaddr_host_create`) | ngnet's own is simpler: `enet_address_set_host` (IPv6 with enet6, `ENET_ADDRESS_TYPE_ANY`). **It is not a drop in for the game's dual stack behaviour**: keep the game's ENet transport as a `transport_impl` and register it with `transport_use_impl`, or use ngnet's when plain resolution is enough. `transport_enet_peer()` is the same API |
-| `transport_rtc.c` (naett `http.h`, parson, `lang.h`, `window.h`) | `ngnet/src/transport_rtc.c`: libcurl on its own thread and the library's JSON reader; build with `NGNET_CLIENT` + `NGNET_WEBRTC` (`NGNET_CLIENT_WEBRTC` defined) |
-| `transport_webrtc.c` + `web/net.js` `sd_rtc_*` | `src/transport_web.c` + `web/ngnet_web.js` (`ngnet_rtc_connect(offerUrl, ice, connectData)`, `ngnet_rtc_peek/pop/send/close/rtt/error`; the JS builds no URL: C gives the offer URL). Link with `--js-library ngnet/web/ngnet_web.js` |
+| `transport_rtc.c` (Atyha joiner, parson, `lang.h`, `window.h`) | `ngnet/src/transport_rtc.c`: the Atyha joiner (libdatachannel's WebSocket) polled on its own thread; build with `NGNET_CLIENT` + `NGNET_WEBRTC` (`NGNET_CLIENT_WEBRTC` defined) |
+| `transport_webrtc.c` + `web/net.js` `sd_rtc_*` + `web/atyha.js` | `src/transport_web.c` + `web/ngnet_web.js` (`ngnet_rtc_join_code`, `ngnet_rtc_direct`, `ngnet_rtc_peek/pop/send/close/rtt/error`) + `web/atyha.global.js` (the global `Atyha`, npm `atyha@0.1.0`). Link with `--js-library ngnet/web/ngnet_web.js --pre-js ngnet/web/atyha.global.js` (or load `atyha.global.js` with a `<script>` before the program) |
 | `net.js` `sd_http_*` (fetch for `http.h`) | not moved: the game keeps them for its own requests; use `ngnet_list_parse` on what they fetch |
-| `master.c` list reading (`/serverlist.json`, `master_add`) | `ngnet_list_fetch` / `ngnet_list_start` + `ngnet_list_poll` (native) or `ngnet_list_parse` (browser); rows are `ngnet_list_row_t` with `master`, `id`, `webrtc`, `ice_json`, `info_json`. The lists themselves (`settings.masters`, defaults, `master_kind_of`, 0.75 lists, `aos://` identifier parsing, `master_address`, IPv4/IPv6 route choice) stay the game's: the program passes the URLs |
-| `master_url()`, `master_join_url()` | the game builds `endpoint.master`; the join URLs are built by the library |
+| `master.c` list reading (`/serverlist.json`, `master_add`) | `ngnet_list_fetch` / `ngnet_list_start` + `ngnet_list_poll` (native) or `ngnet_list_parse` (browser); rows are `ngnet_list_row_t` with `master`, `id`, `webrtc`, `webrtc_port`, `dtls_fingerprint`, `ice_json`, `info_json`. The lists themselves (`settings.masters`, defaults, `master_kind_of`, 0.75 lists, `aos://` identifier parsing, `master_address`, IPv4/IPv6 route choice) stay the game's: the program passes the URLs |
+| `master_url()`, `master_join_url()` | gone: no join goes through a master |
 | `MASTER_URL_DEFAULT` | the program's: the library never picks a master for a client |
 | `connecttoken.c` (`POST /v1/token`) | not extracted (game protocol: ClientCertificate) |
 | `transport_worker.c`, `workerbridge.js` | not extracted (the page's local server) |

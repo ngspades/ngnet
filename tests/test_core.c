@@ -68,6 +68,31 @@ static void test_set(void)
     CHECK_STR(ice[2].url, "turn:t:3478");
     CHECK_STR(ice[2].username, "u");
     CHECK(ice[0].username[0] == 0);
+    /* the room's keys */
+    CHECK_STR(ngnet_get("room_app"), NGNET_ROOM_APP);
+    CHECK(ngnet_get("join_password") == NULL);
+    CHECK(ngnet_set("join_code", "hk4m-7trw") == 0);
+    CHECK(ngnet_set("join_password", "secret") == 0);
+    CHECK(ngnet_set("room_app", "mygame") == 0);
+    CHECK(ngnet_set("relays", "wss://a.example wss://b.example") == 0);
+    CHECK_STR(ngnet_get("join_code"), "hk4m-7trw");
+    CHECK_STR(ngnet_get("join_password"), "secret");
+    CHECK_STR(ngnet_get("room_app"), "mygame");
+    CHECK_STR(ngnet_get("relays"), "wss://a.example wss://b.example");
+    setenv("NGNET_JOIN_PASSWORD", "from env", 1);
+    CHECK_STR(ngnet_get("join_password"), "from env");
+    unsetenv("NGNET_JOIN_PASSWORD");
+    ngnet_set("join_code", "");
+    ngnet_set("join_password", "");
+    ngnet_set("room_app", "");
+    ngnet_set("relays", "");
+    CHECK_STR(ngnet_get("room_app"), NGNET_ROOM_APP);
+    CHECK(ngnet_set("unlisted", "true") == 0);
+    CHECK_STR(ngnet_get("unlisted"), "1");
+    ngnet_set("unlisted", "0");
+    /* the new errors' texts */
+    CHECK_STR(ngnet_error_string(NGNET_ERR_WRONG_PASSWORD), "Wrong password");
+    CHECK_STR(ngnet_error_string(NGNET_ERR_NO_RELAY), "No relay could be reached: check the connection");
 }
 
 static void test_json(void)
@@ -198,12 +223,14 @@ static void on_row(const ngnet_list_row_t* r, void* user)
         CHECK_STR(r->name, "Alpha");
         CHECK_STR(r->master, "https://m.example");
         CHECK(r->webrtc == 1);
+        CHECK(r->webrtc_port == 32888);
+        CHECK_STR(r->dtls_fingerprint, "sha-256 AB:CD");
         CHECK_STR(r->id, "9f86d081884c7d65");
         CHECK(r->info_json && strstr(r->info_json, "\"kind\""));
         CHECK(r->ice_json && r->ice_json[0] == '[');
         CHECK(r->players_current == 3 && r->players_max == 32);
     } else {
-        CHECK(r->webrtc == 0 && r->info_json == NULL && r->id[0] == 0);
+        CHECK(r->webrtc == 0 && r->webrtc_port == 0 && r->info_json == NULL && r->id[0] == 0);
     }
     rows++;
 }
@@ -213,7 +240,8 @@ static void test_list(void)
     const char* json =
         "[{\"name\":\"Alpha\",\"identifier\":\"aos10://203.0.113.5:32887\",\"map\":\"hallway\",\"game_mode\":\"ctf\","
         "\"country\":\"BR\",\"latency\":0,\"players_current\":3,\"players_max\":32,\"last_updated\":1792500000,"
-        "\"game_version\":\"1.0\",\"id\":\"9f86d081884c7d65\",\"webrtc\":true,\"info\":{\"kind\":\"info\"},"
+        "\"game_version\":\"1.0\",\"id\":\"9f86d081884c7d65\",\"webrtc\":true,\"webrtc_port\":32888,"
+        "\"dtls_fingerprint\":\"sha-256 AB:CD\",\"info\":{\"kind\":\"info\"},"
         "\"ice_servers\":[{\"urls\":\"stun:x:1\"}]},"
         "{\"name\":\"B\",\"identifier\":\"aos://16777343:32887\",\"players_current\":0,\"players_max\":8},"
         "{\"name\":\"no identifier\"}]";
@@ -236,13 +264,66 @@ static void test_list(void)
     for (int i = 0; i < n; i++) {
         free(ice[i]);
     }
-    /* join codes */
-    char code[8];
-    
-    CHECK(p2p_code_norm("ab2-345", code, sizeof code) == 1);
-    CHECK_STR(code, "AB2345");
-    CHECK(p2p_code_norm("ab0-345", code, sizeof code) == 0);
     CHECK(transport_error_code() == NGNET_ERR_NONE);
+}
+
+/* the join code: Atyha's rule (spec/atyha-v1.md section 3) */
+static void test_codes(void)
+{
+    static const char* const good[] = {
+        "HK4M7TRW", "hk4m-7trw", "HK4M - 7TRW", "  hk4m 7trw\n", "HK4M\t7TRW", "HK4M/7TRW",
+        "ngspades://HK4M-7TRW", "NGSPADES://hk4m-7trw/", "ngSpades://HK4M7TRW/", "\tngspades://HK4M-7TRW/ \r\n",
+    };
+    char code[16];
+    for (size_t i = 0; i < sizeof good / sizeof good[0]; i++) {
+        CHECK(p2p_code_norm(good[i], code, sizeof code) == 1);
+        CHECK_STR(code, "HK4M7TRW");
+        CHECK(p2p_code_loose(good[i], code, sizeof code) == 1);
+#ifndef NGNET_NO_WEBRTC
+        /* the same as Atyha's own reader, which keeps a '/' (ours drops it: a browser may add one to a link) */
+        const char* scheme = strstr(good[i], "://");
+        if (strchr(scheme != NULL ? scheme + 3 : good[i], '/') == NULL) {
+            char theirs[ATYHA_CODE_LEN + 1];
+            CHECK(atyha_code_parse(good[i], theirs) == 1);
+            CHECK_STR(theirs, "HK4M7TRW");
+        }
+#endif
+    }
+    static const char* const bad[] = {
+        "",          "HK4M-7TR",   "HK4M-7TRWX", "HK4M-7TRO", "HK4G-7TRW", "HK4S-7TRW", "HK41-7TRW", "HK42-7TRW",
+        "HK46-7TRW", "HK48-7TRW",  "HK40-7TRW",  "HKIM-7TRW", "HKLM-7TRW", "HKQM-7TRW", "AB2-345",   "ABC-DEF",
+        "HK4M_7TRW", "HK4M.7TRW",  "ngspades:/HK4M7TRW", "http://HK4M7TRW", "ngspades://", "HK4M-7TRW-HK4M",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        strcpy(code, "junk");
+        CHECK(p2p_code_norm(bad[i], code, sizeof code) == 0);
+        CHECK_STR(code, ""); /* "" in out when it is not one */
+#ifndef NGNET_NO_WEBRTC
+        char theirs[ATYHA_CODE_LEN + 1];
+        if (strncmp(bad[i], "http://", 7) != 0 && strncmp(bad[i], "ngspades:/H", 11) != 0) {
+            CHECK(atyha_code_parse(bad[i], theirs) == 0);
+        }
+#endif
+    }
+    CHECK(p2p_code_norm(NULL, code, sizeof code) == 0);
+    CHECK(p2p_code_norm("HK4M7TRW", code, 8) == 0); /* no room for the NUL */
+    char shown[16];
+    p2p_code_display("HK4M7TRW", shown, sizeof shown);
+    CHECK_STR(shown, "HK4M - 7TRW");
+    p2p_code_display("HK4M7TR", shown, sizeof shown);
+    CHECK_STR(shown, "");
+    /* fresh codes: eight symbols of the alphabet, each one read back as itself */
+    char first[16];
+    int  differ = 0;
+    snprintf(first, sizeof first, "%s", p2p_code_generate());
+    for (int i = 0; i < 200; i++) {
+        const char* g = p2p_code_generate();
+        CHECK(strlen(g) == 8);
+        CHECK(strspn(g, "ABCDEFHJKMNPRTUVWXYZ34579") == 8);
+        CHECK(p2p_code_norm(g, code, sizeof code) == 1 && !strcmp(code, g));
+        differ |= strcmp(g, first) != 0;
+    }
+    CHECK(differ);
 }
 
 int main(void)
@@ -253,5 +334,6 @@ int main(void)
     test_sign_memory();
     test_sign();
     test_list();
+    test_codes();
     DONE();
 }

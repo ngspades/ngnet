@@ -170,7 +170,8 @@ static void masters_list(const char* text)
 
 static const char* const keys[] = {"off", "webrtc", "webrtc_port", "master", "stun", "turn", "turn_username",
                                    "turn_credential", "name", "map", "mode", "protocol", "max_players", "country",
-                                   "key_file", "cert_file", "port", "join_code", "unlisted", "bind", "ipv6", NULL};
+                                   "key_file", "cert_file", "port", "join_code", "unlisted", "bind", "ipv6",
+                                   "join_password", "room_app", "relays", NULL};
 
 static int apply(const char* key, const char* value, int from_env)
 {
@@ -221,10 +222,16 @@ static int apply(const char* key, const char* value, int from_env)
         cp(g.cert_file, sizeof g.cert_file, value);
     } else if (!strcmp(key, "join_code")) {
         cp(g.join_code, sizeof g.join_code, value);
+    } else if (!strcmp(key, "join_password")) {
+        cp(g.join_password, sizeof g.join_password, value);
+    } else if (!strcmp(key, "room_app")) {
+        cp(g.room_app, sizeof g.room_app, value);
+    } else if (!strcmp(key, "relays")) {
+        cp(g.relays, sizeof g.relays, value);
     } else if (!strcmp(key, "bind")) {
         cp(g.bind_address, sizeof g.bind_address, value);
     } else if (!strcmp(key, "unlisted")) {
-        g.unlisted = atoi(value) != 0;
+        g.unlisted = atoi(value) != 0 || !strcmp(value, "true") || !strcmp(value, "on");
     } else {
         return -1;
     }
@@ -307,7 +314,11 @@ const char* ngnet_get(const char* key)
                   : !strcmp(key, "name") ? c->name : !strcmp(key, "map") ? c->map : !strcmp(key, "mode") ? c->mode
                   : !strcmp(key, "protocol") ? c->protocol : !strcmp(key, "country") ? c->country
                   : !strcmp(key, "key_file") ? c->key_file : !strcmp(key, "cert_file") ? c->cert_file
-                  : !strcmp(key, "join_code") ? c->join_code : !strcmp(key, "bind") ? c->bind_address : NULL;
+                  : !strcmp(key, "join_code") ? c->join_code : !strcmp(key, "bind") ? c->bind_address
+                  : !strcmp(key, "join_password") ? c->join_password : !strcmp(key, "relays") ? c->relays : NULL;
+    if (!strcmp(key, "room_app")) {
+        return c->room_app[0] ? c->room_app : NGNET_ROOM_APP;
+    }
     return v != NULL && *v ? v : NULL;
 }
 

@@ -6,9 +6,11 @@
 /*
  * The server list reader: GET <master>/serverlist.json (the master's README: the
  * classic 0.75 list's ten columns first, then id, key, webrtc, identifier6,
- * dtls_fingerprint, info, ice_servers, last_seen, source). The program passes
- * the master URLs; every row remembers which master listed it (a WebRTC join
- * goes to that master: ngnet_endpoint_t.master). No game knowledge here: the
+ * webrtc_port, dtls_fingerprint, info, ice_servers, last_seen, source). The
+ * program passes the master URLs; every row remembers which master listed it.
+ * A browser joins a row by WebRTC direct: ngnet_endpoint_t's address (from the
+ * identifier), webrtc_port and fingerprint (dtls_fingerprint); the master
+ * carries no signalling. No game knowledge here: the
  * identifier is returned as the master wrote it ("aos10://1.2.3.4:32887",
  * "aos://16777343:32887"); reading it is the program's.
  */
@@ -29,13 +31,14 @@ typedef struct ngnet_list_row {
 	char game_version[32];
 	char id[40];               /* the row's id on the master; "" for a classic row */
 	char key[64];
-	char dtls_fingerprint[96];
+	char dtls_fingerprint[128]; /* "sha-256 AB:CD:..." (103 bytes): whole, WebRTC direct puts it in an SDP */
 	char master[256];          /* the master (base URL as the program gave it) that listed this row */
 	int latency;
 	int players_current;
 	int players_max;
 	long last_updated;
-	int webrtc;                /* 1 when the server takes WebRTC offers */
+	int webrtc;                /* 1 when the server takes WebRTC players */
+	int webrtc_port;           /* the server's WebRTC (ICE UDP) port, 0 when the row has none */
 	const char* info_json;     /* the row's HELLOINFO object as JSON text, NULL when none (valid until the callback returns) */
 	const char* ice_json;      /* the row's ice_servers array as JSON text, NULL when none (valid until the callback returns) */
 } ngnet_list_row_t;

@@ -155,7 +155,7 @@ static void test_server(void)
 
     /* IPv4 only by default: an IPv6 browser's offer is refused */
     ngnet_set_event(on_event);
-    ngnet_rtc_offer(-1, 6, "o-v6", "v=0", "2001:db8::1");
+    ngnet_rtc_offer("o-v6", "v=0", "2001:db8::1");
     CHECK(strstr(last_event, "IPv4 players only") != NULL);
     ngnet_set_event(NULL);
 

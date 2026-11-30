@@ -1,7 +1,9 @@
 # libdatachannel (https://github.com/paullouisageneau/libdatachannel): the
 # WebRTC of the server transport and of the desktop client. DataChannels only
-# (no media, no WebSocket), libjuice for ICE (the only backend with the UDP mux
-# every peer shares), OpenSSL for DTLS.
+# (no media), its WebSocket client (Atyha's relays, cmake/atyha.cmake: an
+# installed libdatachannel must have been built with NO_WEBSOCKET OFF too),
+# libjuice for ICE (the only backend with the UDP mux every peer shares),
+# OpenSSL for DTLS and the relays' TLS.
 #
 # Order: an installed package (find_package(LibDataChannel)), else fetched and
 # built here, as the game server does. Offline builds point
@@ -30,7 +32,7 @@ FetchContent_Declare(
     GIT_SUBMODULES deps/plog deps/usrsctp deps/libjuice deps/json
 )
 set(NO_MEDIA ON CACHE BOOL "" FORCE)
-set(NO_WEBSOCKET ON CACHE BOOL "" FORCE)
+set(NO_WEBSOCKET OFF CACHE BOOL "" FORCE) # Atyha's relays (cmake/atyha.cmake)
 set(NO_EXAMPLES ON CACHE BOOL "" FORCE)
 set(NO_TESTS ON CACHE BOOL "" FORCE)
 # its own static library (and its submodules'), whatever the project builds

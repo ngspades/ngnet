@@ -5,17 +5,27 @@ other. It is the game server's existing contract, unchanged, so browsers already
 
 ## Signalling
 
-No trickle ICE: the client waits until its ICE gathering is complete (at most 5 s), then posts the offer once to a
-master:
+The master carries none. There are two ways in, and no trickle ICE in either:
 
-- `POST <master>/v1/servers/<id>/offer` with `{"sdp": "<offer>"}` to join a listed server by its row's `id`;
-- `POST <master>/v1/join/<code>/offer` to join by a join code (`GET <master>/v1/join/<code>` returns the row, with
-  its `ice_servers`).
+**WebRTC direct** (a listed server; browsers, `ngnet_rtc_direct` in `web/ngnet_web.js`; the way libp2p's
+webrtc-direct works). Nothing is sent before ICE. The client sets its offer's `ice-ufrag` and `ice-pwd` to one random
+string `R` (32 letters and digits) and builds the server's answer itself from the row: `a=ice-lite`, the same `R`,
+one host candidate `<address> <webrtc_port>`, `a=fingerprint:<dtls_fingerprint>`, `a=setup:passive`, the offer's
+`a=mid`. Its first STUN request (USERNAME `R:R`) reaches the server's ICE UDP mux, which makes the peer then: an
+offer of the client's ufrag and password, its address as the one candidate, `setup:active`, answered with the same
+`R` (`rtcw_direct_listen`, `rtcw_peer_create_direct`). The server does not check the client's DTLS certificate
+(anyone may join a public server); the client checks the server's against the row's fingerprint. The `offer`
+callback decides (bans, full) with the client's address at that first request; a refused request goes unanswered
+and the client gives up ("no response"). One address may have 4 peers joining at once. The desktop client cannot
+join this way (libdatachannel's C API cannot set its own ICE credentials).
 
-The master relays the offer to the server's long poll; the server answers within 10 s (it gives up at 8 s with a
-`reject`), and the master returns `{"sdp": "<answer>"}`. The answer holds every candidate of the server. Errors:
-404 not listed (or no such code), 409 the server takes no WebRTC, 429 too many offers (10 a minute per address), 503
-the server rejected the offer (`{"error": "server full"}` etc.), 504 no answer.
+**A room by its join code** (a friend's match; browsers and desktop). Atyha (`deps/atyha`, spec
+`spec/atyha-v1.md`) carries one complete offer and one complete answer through public Nostr relays: the client waits
+until its gathering is complete (at most 5 s), the host answers through the room. The code and the room's password
+authenticate both sides (CPace); the host's ICE servers come with its reply. The joiner's errors map to
+`NGNET_ERR_BAD_CODE` (`bad_code`), `NGNET_ERR_NO_RELAY` (`no_relay`), `NGNET_ERR_CODE_NOT_FOUND` (`no_room`),
+`NGNET_ERR_WRONG_PASSWORD` (`wrong_password`), `NGNET_ERR_SERVER_REFUSED` with the host's reason (`rejected`),
+`NGNET_ERR_NO_ANSWER` (`no_answer`).
 
 ## One UDP port
 
@@ -27,7 +37,7 @@ in the row (`dtls_fingerprint`).
 
 ## DataChannels
 
-The client opens two DataChannels **before** the offer:
+The client opens two DataChannels **before** its offer:
 
 | label | options | ENet equivalent |
 | --- | --- | --- |
@@ -54,12 +64,13 @@ without a `disconnect` is a timeout (reason 0).
 
 | | |
 | --- | --- |
-| answer an offer | 8 s |
+| answer a room's offer | 8 s |
 | from the answer to `connect <n>` | 20 s, else the peer is dropped (`why=no_connect`) |
 | goodbye flush | 2 s |
 | offers or peers waiting for `connect` | at most 32 |
 
 ## Events (`ngnet_set_event`)
 
-`EVT webrtc action=offer|answer|channel|connected|closing|closed|text_ignored|too_big ...`: structured lines for
-tests and logs, delivered to the hook, never required.
+`EVT webrtc action=offer|direct|answer|channel|connected|refused|closing|closed|text_ignored|too_big ...` and
+`EVT room action=start|open|offer|unreached|log ...`: structured lines for tests and logs, delivered to the hook,
+never required.

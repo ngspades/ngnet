@@ -5,8 +5,10 @@
 
 /*
  * ngnet, the server side API: configuration, the WebRTC transport for
- * browsers, and the client of the master server (server list + WebRTC
- * signalling). Generic: it carries bytes, it knows no game protocol. The
+ * browsers (WebRTC direct for a listed server, offers from the match's room
+ * for a join code), the room on public relays (Atyha), and the client of the
+ * master server (a list only: it carries no signalling). Generic: it carries
+ * bytes, it knows no game protocol. The
  * connect data (a uint32) is opaque: it is whatever the client sent in ENet's
  * connect data or in the DataChannel's "connect <n>" line.
  *
@@ -38,9 +40,9 @@ extern "C" {
  *                  with the shim is plain ENet (no thread, no socket, no announce, no intercept).
  *                  "0": no browsers (no WebRTC port); the announce stays. The native API
  *                  (ngnet_server_start) is on unless "0": calling it is the opt-in
- *   ipv6           "1": browsers that reach the master over IPv6 are taken and the announce goes
- *                  over IPv6 too. Default IPv4 only: an IPv6 browser's offer is refused
- *                  ("this server takes IPv4 players only")
+ *   ipv6           "1": WebRTC direct joins from IPv6 addresses are taken and the announce goes
+ *                  over IPv6 too. Default IPv4 only: an IPv6 direct join is refused ("this server
+ *                  takes IPv4 players only"). A room's friend comes over whatever path ICE found
  *   webrtc_port    UDP port of every browser (ICE UDP mux); default game port + 1
  *   master         URL of a master server; repeatable (each call adds one,
  *                  the first replaces the default); "" or "-" lists on none.
@@ -56,12 +58,19 @@ extern "C" {
  *   key_file       the Ed25519 identity file; empty (default): in memory, new at every start
  *   cert_file      the DTLS certificate file; empty (default): in memory, new at every start
  *   port           the game's UDP port, when it is not known from an ENet host
- *   join_code      a join code for friends to play without a forwarded port
- *   unlisted       "1": with join_code, stay off the public list
+ *   join_code      a join code for friends to play without a forwarded port: the match's room on public
+ *                  Nostr relays (Atyha). Eight symbols of ABCDEFHJKMNPRTUVWXYZ34579 ("HK4M-7TRW"; pasted forms
+ *                  are fine, p2p_code_norm); p2p_code_generate makes one. Needs WebRTC. Never sent to a master
+ *   join_password  the room's password (CPace: the relays learn nothing of it); "" (default) none
+ *   room_app       Atyha's application id of the room; default NGNET_ROOM_APP ("ngspades")
+ *   relays         the room's relays, wss:// URLs separated by spaces; default Atyha's own list
+ *   unlisted       "1": never announced to a master (a private match: friends join by its code only)
  *   bind           local address for the browsers' ICE (default any); for multi-homed hosts and tests
  * Returns 0 when set, -1 for an unknown key. Call before the server starts
  * (name, map, mode, protocol, max_players, country also work at any time). */
 #define NGNET_DEFAULT_MASTER "https://master.shootanddestroy.obex.pw"
+/* the room's default Atyha application id: a room of another game never answers ours */
+#define NGNET_ROOM_APP "ngspades"
 int ngnet_set(const char* key, const char* value);
 /* the value now in force (environment included); NULL when unknown or unset.
    "master" gives the list separated by spaces */
@@ -88,8 +97,13 @@ void ngnet_set_info(const ngnet_info_t* info);
 typedef struct ngnet_server_events
 {
     void* user;
-    /* a browser's offer arrived from a master: NULL accepts; return non zero and set *reason (shown to the
-       player: "server full", "banned") to refuse. ip is the browser's address. Optional. */
+    /* a WebRTC player asks to join: return 0 to take it; non zero and set *reason (shown to the player when it
+       can be: "server full", "banned") to refuse. Optional. Called
+       - for WebRTC direct (a browser that read this server's row) at its first STUN request, ip its address; a
+         refusal is never shown (the request goes unanswered and the browser gives up);
+       - for an offer from the room (a join code) with ip "" (no address yet): the reason goes back to the
+         friend; called again with the address ICE found when it sends "connect" (bans), a refusal then closes
+         it. */
     int (*offer)(void* user, const char* ip, const char** reason);
     /* a browser sent "connect <n>": the connection is open. To refuse it call conn_disconnect(conn, r, CONN_CLOSE_NOW) */
     void (*connect)(void* user, conn_t* conn, uint32_t connect_data);
@@ -103,14 +117,14 @@ typedef struct ngnet_server_events
     int (*in_use)(void* user, const conn_t* conn);
 } ngnet_server_events_t;
 
-/* Starts WebRTC (when the build has it and the configuration allows) and the
-   announce to the masters, for a game listening on UDP game_port. 0 on
+/* Starts WebRTC (when the build has it and the configuration allows), the
+   room (join_code) and the announce to the masters, for a game listening on UDP game_port. 0 on
    success (also when only the announce could start), -1 when off or failed.
    `events` is copied. */
 int  ngnet_server_start(uint16_t game_port, const ngnet_server_events_t* events);
-/* on the tick: every waiting event, the announce period, the offers' answers. Never blocks. */
+/* on the tick: every waiting event, the announce period, the room's relays and offers. Never blocks. */
 void ngnet_service(void);
-/* sends `leave`, disconnects the browsers, stops WebRTC */
+/* sends `leave`, closes the room, disconnects the browsers, stops WebRTC */
 void ngnet_server_stop(void);
 int  ngnet_server_running(void);
 /* the ICE UDP port browsers use, 0 when WebRTC is not running */
@@ -119,8 +133,17 @@ uint16_t ngnet_webrtc_port(void);
 int ngnet_server_count_from(uint32_t key, const conn_t* except);
 /* open WebRTC connections now */
 int ngnet_server_count(void);
-/* the join code the master assigned, "" when none */
+/* the room's join code in canonical form ("HK4M7TRW"; join_code normalised), "" when none */
 const char* ngnet_join_code(void);
+/* the room (join_code with WebRTC): off (no code, no WebRTC, or it could not start), opening (no relay
+   confirmed it yet) or open (friends can join; the log said "Room <CODE> open: friends join by its code
+   <XXXX-XXXX>") */
+typedef enum {
+    NGNET_ROOM_OFF = 0,
+    NGNET_ROOM_OPENING,
+    NGNET_ROOM_OPEN,
+} ngnet_room_state_t;
+ngnet_room_state_t ngnet_room_state(void);
 /* 1 once a master listed this server (over either family) */
 int ngnet_master_listed(void);
 
