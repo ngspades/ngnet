@@ -1,0 +1,14 @@
+# Target labels
+ libdatachannel-populate
+# Source files and their labels
+/Users/gustavotoledodesouza/Projects/fun/ngspades/ngnet/build-test/_deps/libdatachannel-subbuild/CMakeFiles/libdatachannel-populate
+/Users/gustavotoledodesouza/Projects/fun/ngspades/ngnet/build-test/_deps/libdatachannel-subbuild/CMakeFiles/libdatachannel-populate.rule
+/Users/gustavotoledodesouza/Projects/fun/ngspades/ngnet/build-test/_deps/libdatachannel-subbuild/CMakeFiles/libdatachannel-populate-complete.rule
+/Users/gustavotoledodesouza/Projects/fun/ngspades/ngnet/build-test/_deps/libdatachannel-subbuild/libdatachannel-populate-prefix/src/libdatachannel-populate-stamp/libdatachannel-populate-build.rule
+/Users/gustavotoledodesouza/Projects/fun/ngspades/ngnet/build-test/_deps/libdatachannel-subbuild/libdatachannel-populate-prefix/src/libdatachannel-populate-stamp/libdatachannel-populate-configure.rule
+/Users/gustavotoledodesouza/Projects/fun/ngspades/ngnet/build-test/_deps/libdatachannel-subbuild/libdatachannel-populate-prefix/src/libdatachannel-populate-stamp/libdatachannel-populate-download.rule
+/Users/gustavotoledodesouza/Projects/fun/ngspades/ngnet/build-test/_deps/libdatachannel-subbuild/libdatachannel-populate-prefix/src/libdatachannel-populate-stamp/libdatachannel-populate-install.rule
+/Users/gustavotoledodesouza/Projects/fun/ngspades/ngnet/build-test/_deps/libdatachannel-subbuild/libdatachannel-populate-prefix/src/libdatachannel-populate-stamp/libdatachannel-populate-mkdir.rule
+/Users/gustavotoledodesouza/Projects/fun/ngspades/ngnet/build-test/_deps/libdatachannel-subbuild/libdatachannel-populate-prefix/src/libdatachannel-populate-stamp/libdatachannel-populate-patch.rule
+/Users/gustavotoledodesouza/Projects/fun/ngspades/ngnet/build-test/_deps/libdatachannel-subbuild/libdatachannel-populate-prefix/src/libdatachannel-populate-stamp/libdatachannel-populate-test.rule
+/Users/gustavotoledodesouza/Projects/fun/ngspades/ngnet/build-test/_deps/libdatachannel-subbuild/libdatachannel-populate-prefix/src/libdatachannel-populate-stamp/libdatachannel-populate-update.rule

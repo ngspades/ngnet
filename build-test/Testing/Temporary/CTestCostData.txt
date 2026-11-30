@@ -1,0 +1,8 @@
+test_core 5 0.163933
+test_shim 5 0.122393
+test_hello 5 0.181144
+test_e2e 0 0
+test_e2e_shim 0 0
+test_lua 5 0.0592292
+test_client_enet 1 0.421669
+---
