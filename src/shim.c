@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 /* The ENet shim (include/ngnet/enet.h): the program's own ENet calls, with
    browser players added as ENetPeers the library owns. */

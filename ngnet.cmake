@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # ngnet's sources-list entry point, for a project that compiles the library's
 # sources itself (as the game server did with netlib.cmake) instead of linking
 # libngnet.a:

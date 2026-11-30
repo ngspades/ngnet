@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # Runs a test against a local master server: NGNET_MASTER_BIN (a built binary) or `go run` in NGNET_MASTER_DIR (the
 # master repository's checkout). Exit 77 (skipped) when neither is there.
 export MASTER_ALLOW_PRIVATE_IPS=1 # the test announces from 127.0.0.1

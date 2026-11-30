@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 #ifndef NGNET_CONN_H
 #define NGNET_CONN_H

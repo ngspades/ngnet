@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* The zero-config path against a real master server: a program that only
    speaks ENet (compiled with `-include ngnet/enet.h`, no ngnet call except ngnet_set for the master's address) creates
    its host, announces to the classic master as a 0.75 server does, and is then listed with a signed row carrying the

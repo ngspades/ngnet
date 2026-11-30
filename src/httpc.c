@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 /* HTTP through libcurl on worker threads: the caller's tick never blocks.
    One thread per call (a handful per 30 s); results come back through

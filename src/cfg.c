@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 /* ngnet_set(): the library's configuration without a file of its own, the
    NGNET_<KEY> environment, and what the program says at runtime. */

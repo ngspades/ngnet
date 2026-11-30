@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 /* The client of the master server (its README is the contract): signed
    announce every 30 s and on change, over IPv4 and IPv6, one long poll for

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 #ifndef NGNET_TEST_CHECK_H
 #define NGNET_TEST_CHECK_H
 #include <stdio.h>

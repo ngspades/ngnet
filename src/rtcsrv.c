@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 /* The browsers' transport, generalised from the server's Net/WebRtc.c:
    libdatachannel, every peer on one UDP port (ICE UDP mux). A browser's
