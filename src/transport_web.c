@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 /* The browser's transport: the browser's RTCPeerConnection, driven by
    web/ngnet_web.js (an Emscripten --js-library). Two DataChannels, "reliable"

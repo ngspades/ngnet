@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 /* What a build without NGNET_WEBRTC or NGNET_MASTER links instead. */
 #include <string.h>

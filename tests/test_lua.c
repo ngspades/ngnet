@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* The header-only Lua binding, compiled against the program's own Lua. */
 #include <string.h>
 

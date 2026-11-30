@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 /* The library's own sources call the real ENet: this undoes the shim's macros
    (a program compiled with -include ngnet/enet.h may compile them too). */

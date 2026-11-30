@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* End to end against a real master server (the Go one): the server announces
    (signed), is listed, a client in the same process joins it over real WebRTC
    through the master's signalling (libdatachannel on both sides), packets go both

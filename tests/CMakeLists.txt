@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 set(NGNET_TEST_INCLUDES ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include)
 function(ngnet_test name)
     add_executable(${name} ${name}.c)
@@ -21,6 +21,14 @@ target_include_directories(test_hello PRIVATE ${NGNET_TEST_INCLUDES} ${NGNET_ENE
 target_compile_options(test_hello PRIVATE -include ngnet/enet.h)
 target_link_libraries(test_hello PRIVATE ngnet)
 add_test(NAME test_hello COMMAND test_hello)
+
+# the client's ENet transport (src/transport_enet.c) against a plain ENet server
+if(NGNET_CLIENT AND NGNET_SHIM)
+    add_executable(test_client_enet test_client_enet.c)
+    target_include_directories(test_client_enet PRIVATE ${NGNET_TEST_INCLUDES} ${NGNET_ENET_INCLUDES})
+    target_link_libraries(test_client_enet PRIVATE ngnet)
+    add_test(NAME test_client_enet COMMAND test_client_enet)
+endif()
 
 # against the real master (Go): tests/run_master.sh starts it, runs the test, stops it. Skipped (77) without Go or the
 # master's checkout: NGNET_MASTER_DIR (a checkout of the master server repository) or NGNET_MASTER_BIN (a built binary)

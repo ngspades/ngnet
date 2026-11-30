@@ -1,8 +1,8 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
-/* ENet, the transport of every native client: the calls a game made itself
-   before the transport layer, unchanged. Works with classic ENet 1.3 and with
-   enet6 (define NGNET_ENET6). */
+/* The native client's ENet transport (transport.h): one ENet host for the
+   client's whole life, at most one server peer at a time. Classic ENet 1.3,
+   or enet6 when NGNET_ENET6 is defined (its calls take an address type). */
 
 #ifndef __EMSCRIPTEN__
 
@@ -13,180 +13,243 @@
 #include "ngnet/host.h"
 #include "ngnet/transport.h"
 
-static ENetHost* client;
-static ENetPeer* peer;
-static ngnet_error_code_t last_error;
-
-static void client_create(void)
+static struct
 {
-#ifdef NGNET_ENET6
-    client = enet_host_create(ENET_ADDRESS_TYPE_ANY, NULL, 1, NGNET_CHANNELS, 0, 0);
-#else
-    client = enet_host_create(NULL, 1, NGNET_CHANNELS, 0, 0);
-#endif
-    if (client != NULL) {
-        enet_host_compress_with_range_coder(client);
-    }
-}
+    ENetHost*          host;  /* the client's socket, made once */
+    ENetPeer*          server; /* the connection, NULL when there is none */
+    ngnet_error_code_t error;
+} E;
 
-static void tc_enet_init(void)
+/* one outgoing peer, every channel the protocols use, no bandwidth caps;
+   the range coder is what every Ace of Spades server expects */
+static int ct_host_ready(void)
 {
-    enet_initialize();
-    client_create();
-}
-
-static int resolve(const char* host, ENetAddress* address)
-{
-    char name[256];
-    snprintf(name, sizeof name, "%s", host);
-    size_t n = strlen(name);
-    if (n > 1 && name[0] == '[' && name[n - 1] == ']') { /* an IPv6 address in brackets */
-        memmove(name, name + 1, n - 2);
-        name[n - 2] = '\0';
+    if (E.host != NULL) {
+        return 1;
     }
 #ifdef NGNET_ENET6
-    return enet_address_set_host(address, ENET_ADDRESS_TYPE_ANY, name) == 0;
+    E.host = enet_host_create(ENET_ADDRESS_TYPE_ANY, NULL, 1, NGNET_CHANNELS, 0, 0);
 #else
-    return enet_address_set_host(address, name) == 0;
+    E.host = enet_host_create(NULL, 1, NGNET_CHANNELS, 0, 0);
 #endif
-}
-
-static int tc_enet_connect(const char* host, int port, int channels, uint32_t connect_data)
-{
-    last_error = NGNET_ERR_NONE;
-    /* the host is kept for the client's life and reused by every connect; only the peer is reset */
-    if (client == NULL) {
-        client_create();
-    }
-    if (client == NULL) {
-        return -1;
-    }
-    if (peer != NULL) {
-        enet_peer_reset(peer);
-        peer = NULL;
-    }
-    ENetAddress address;
-    memset(&address, 0, sizeof address);
-    if (!resolve(host, &address)) {
-        ngnet_warn("Could not resolve %s", host);
-        last_error = NGNET_ERR_RESOLVE;
-        return -1;
-    }
-    address.port = (enet_uint16) port;
-    ngnet_event("net", "action=resolve host=%s", host);
-    peer = enet_host_connect(client, &address, (size_t) channels, connect_data);
-    return peer != NULL;
-}
-
-static int tc_enet_service(struct transport_event* event, int timeout_ms)
-{
-    ENetEvent e;
-    memset(event, 0, sizeof *event);
-    if (client == NULL || enet_host_service(client, &e, (enet_uint32) timeout_ms) <= 0) {
+    if (E.host == NULL) {
+        ngnet_error("ENet: no client host");
         return 0;
     }
-    switch (e.type) {
-        case ENET_EVENT_TYPE_CONNECT: event->type = TRANSPORT_EVENT_CONNECT; break;
-        case ENET_EVENT_TYPE_RECEIVE:
-            event->type   = TRANSPORT_EVENT_RECEIVE;
-            event->data   = e.packet->data;
-            event->length = e.packet->dataLength;
-            event->owned  = e.packet;
-            break;
-        case ENET_EVENT_TYPE_DISCONNECT:
+    enet_host_compress_with_range_coder(E.host);
+    return 1;
+}
+
+static void drop_server(int politely_now, uint32_t reason)
+{
+    if (E.server == NULL) {
+        return;
+    }
+    if (politely_now) {
+        enet_peer_disconnect_now(E.server, reason);
+    } else {
+        enet_peer_reset(E.server);
+    }
+    E.server = NULL;
+}
+
+static void ct_init(void)
+{
+    if (enet_initialize() != 0) {
+        ngnet_error("ENet: initialisation failed");
+        return;
+    }
+    (void) ct_host_ready();
+}
+
+/* "host", "1.2.3.4", "::1" or "[::1]" into an ENet address; 0 when it does not resolve */
+static int lookup(const char* text, enet_uint16 port, ENetAddress* out)
+{
+    char   name[256];
+    size_t len = strlen(text);
+    if (len >= 2 && text[0] == '[' && text[len - 1] == ']') {
+        text++;
+        len -= 2;
+    }
+    if (len >= sizeof name) {
+        return 0;
+    }
+    memcpy(name, text, len);
+    name[len] = '\0';
+    memset(out, 0, sizeof *out);
 #ifdef NGNET_ENET6
-        case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT:
+    if (enet_address_set_host(out, ENET_ADDRESS_TYPE_ANY, name) != 0) {
+        return 0;
+    }
+#else
+    if (enet_address_set_host(out, name) != 0) {
+        return 0;
+    }
 #endif
-            event->type   = TRANSPORT_EVENT_DISCONNECT;
-            event->reason = e.data;
-            e.peer->data  = NULL;
-            if (e.peer == peer) {
-                peer = NULL; /* ENet has freed the peer */
-            }
-            break;
-        default: event->type = TRANSPORT_EVENT_NONE; break;
+    out->port = port;
+    return 1;
+}
+
+static int ct_connect(const char* host, int port, int channels, uint32_t connect_data)
+{
+    E.error = NGNET_ERR_NONE;
+    if (!ct_host_ready()) {
+        return -1;
+    }
+    drop_server(0, 0);
+    ENetAddress where;
+    if (host == NULL || port <= 0 || port > 65535 || !lookup(host, (enet_uint16) port, &where)) {
+        ngnet_warn("ENet: cannot resolve %s", host != NULL ? host : "(none)");
+        E.error = NGNET_ERR_RESOLVE;
+        return -1;
+    }
+    ngnet_event("net", "action=resolve host=%s", host);
+    E.server = enet_host_connect(E.host, &where, (size_t) channels, connect_data);
+    return E.server != NULL ? 1 : 0;
+}
+
+static int ct_poll(struct transport_event* out, int timeout_ms)
+{
+    memset(out, 0, sizeof *out);
+    if (E.host == NULL) {
+        return 0;
+    }
+    ENetEvent ev;
+    if (enet_host_service(E.host, &ev, timeout_ms > 0 ? (enet_uint32) timeout_ms : 0) <= 0) {
+        return 0;
+    }
+    if (ev.type == ENET_EVENT_TYPE_CONNECT) {
+        out->type = TRANSPORT_EVENT_CONNECT;
+    } else if (ev.type == ENET_EVENT_TYPE_RECEIVE) {
+        out->type   = TRANSPORT_EVENT_RECEIVE;
+        out->data   = ev.packet->data;
+        out->length = ev.packet->dataLength;
+        out->owned  = ev.packet; /* freed by ct_done */
+    } else if (ev.type == ENET_EVENT_TYPE_DISCONNECT
+#ifdef NGNET_ENET6
+               || ev.type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT
+#endif
+    ) {
+        out->type    = TRANSPORT_EVENT_DISCONNECT;
+        out->reason  = ev.data;
+        ev.peer->data = NULL;
+        /* the peer is ENet's again: never touched after this */
+        if (ev.peer == E.server) {
+            E.server = NULL;
+        }
+    } else {
+        out->type = TRANSPORT_EVENT_NONE;
     }
     return 1;
 }
 
-static void tc_enet_event_done(struct transport_event* event)
+static void ct_done(struct transport_event* ev)
 {
-    if (event->owned) {
-        enet_packet_destroy(event->owned);
-    }
-    event->owned = NULL;
-}
-
-static void tc_enet_send(int channel, const void* data, size_t length, int reliable)
-{
-    if (peer != NULL) {
-        ENetPacket* packet = enet_packet_create(data, length, reliable ? ENET_PACKET_FLAG_RELIABLE : 0);
-        if (packet != NULL && enet_peer_send(peer, (enet_uint8) channel, packet) != 0) {
-            enet_packet_destroy(packet);
-        }
+    ENetPacket* packet = ev->owned;
+    ev->owned          = NULL;
+    if (packet != NULL) {
+        enet_packet_destroy(packet);
     }
 }
 
-static int tc_enet_channels(void) { return peer ? (int) peer->channelCount : 0; }
-static unsigned int tc_enet_rtt(void) { return peer ? peer->roundTripTime : 0; }
-static int tc_enet_active(void) { return peer != NULL; }
-
-static void tc_enet_disconnect(uint32_t reason)
+static void ct_send_packet(int channel, const void* data, size_t length, int reliable)
 {
-    if (peer != NULL) {
-        enet_peer_disconnect(peer, reason);
+    if (E.server == NULL) {
+        return;
+    }
+    ENetPacket* packet = enet_packet_create(data, length, reliable ? (enet_uint32) ENET_PACKET_FLAG_RELIABLE : 0u);
+    if (packet == NULL) {
+        return;
+    }
+    /* ENet owns the packet only when the send succeeds */
+    if (enet_peer_send(E.server, (enet_uint8) channel, packet) < 0) {
+        enet_packet_destroy(packet);
     }
 }
 
-static void tc_enet_disconnect_now(uint32_t reason)
+static int ct_channel_count(void)
 {
-    if (peer != NULL) {
-        enet_peer_disconnect_now(peer, reason);
+    return E.server != NULL ? (int) E.server->channelCount : 0;
+}
+
+static unsigned int ct_round_trip(void)
+{
+    return E.server != NULL ? (unsigned int) E.server->roundTripTime : 0u;
+}
+
+static int ct_is_active(void)
+{
+    return E.server != NULL;
+}
+
+/* polite: the server answers, then the DISCONNECT event comes */
+static void ct_leave(uint32_t reason)
+{
+    if (E.server != NULL) {
+        enet_peer_disconnect(E.server, reason);
     }
 }
 
-static void tc_enet_reset(void)
+static void ct_leave_now(uint32_t reason)
 {
-    if (peer != NULL) {
-        enet_peer_reset(peer);
-    }
-    peer = NULL;
+    drop_server(1, reason);
 }
 
-static ngnet_error_code_t tc_enet_error_code(void) { return last_error; }
-static const char* tc_enet_error_detail(void) { return ""; }
+static void ct_forget(void)
+{
+    drop_server(0, 0);
+}
+
+static ngnet_error_code_t ct_error(void)
+{
+    return E.error;
+}
+
+static const char* ct_error_words(void)
+{
+    return "";
+}
+
+/* private ranges: 10/8, 127/8, 172.16/12, 192.168/16, 169.254/16, ::1 */
+static int private_address(const char* ip)
+{
+    unsigned int a, b;
+    if (sscanf(ip, "%u.%u.", &a, &b) == 2) {
+        return a == 10 || a == 127 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) ||
+               (a == 169 && b == 254);
+    }
+    return strcmp(ip, "::1") == 0;
+}
 
 int transport_enet_peer(char* out, size_t size, int* local)
 {
-    if (peer == NULL) {
+    if (E.server == NULL || out == NULL || size == 0) {
         return 0;
     }
-    enet_address_get_host_ip(&peer->address, out, size);
-    unsigned a = 0, b = 0;
-    *local = 0;
-    if (sscanf(out, "%u.%u.", &a, &b) == 2) {
-        *local = a == 10 || a == 127 || (a == 172 && (b & 0xF0) == 16) || (a == 192 && b == 168) || (a == 169 && b == 254);
-    } else if (!strcmp(out, "::1")) {
-        *local = 1;
+    if (enet_address_get_host_ip(&E.server->address, out, size) != 0) {
+        out[0] = '\0';
+    }
+    if (local != NULL) {
+        *local = private_address(out);
     }
     return 1;
 }
 
 const struct transport_impl transport_enet_impl = {
-    .init = tc_enet_init,
-    .connect = tc_enet_connect,
+    .init             = ct_init,
+    .connect          = ct_connect,
     .connect_endpoint = NULL,
-    .service = tc_enet_service,
-    .event_done = tc_enet_event_done,
-    .send = tc_enet_send,
-    .channels = tc_enet_channels,
-    .rtt = tc_enet_rtt,
-    .active = tc_enet_active,
-    .disconnect = tc_enet_disconnect,
-    .disconnect_now = tc_enet_disconnect_now,
-    .reset = tc_enet_reset,
-    .error_code = tc_enet_error_code,
-    .error_detail = tc_enet_error_detail,
+    .service          = ct_poll,
+    .event_done       = ct_done,
+    .send             = ct_send_packet,
+    .channels         = ct_channel_count,
+    .rtt              = ct_round_trip,
+    .active           = ct_is_active,
+    .disconnect       = ct_leave,
+    .disconnect_now   = ct_leave_now,
+    .reset            = ct_forget,
+    .error_code       = ct_error,
+    .error_detail     = ct_error_words,
 };
 
 #endif

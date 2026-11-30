@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 /* The server's Ed25519 identity (in memory, or made once and kept in key_file) and the master's
    signed envelope {"key","body","sig"}. OpenSSL only. */

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* The ENet shim, compiled the way a third-party server is: `-include ngnet/enet.h`, then plain ENet calls.
    A browser is simulated by the library's test hook (a fake DataChannel peer); the real libdatachannel
    path is tested by test_e2e. */

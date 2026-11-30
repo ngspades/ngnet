@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Zero-config announce (the classic 0.75 master announce is sniffed) and the HELLOINFO intercept, with the program's
    plain ENet calls. */
 #include <arpa/inet.h>

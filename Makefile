@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 # A thin wrapper over CMake for POSIX make projects (LSD, ...):
 #
 #   make                 builds build/libngnet.a (and libdatachannel, fetched on first use)

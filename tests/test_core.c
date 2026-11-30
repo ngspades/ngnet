@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* ngnet_set / environment, the JSON reader, the classic announce parser, the signed envelope, the list reader. */
 #include <stdlib.h>
 #include <string.h>

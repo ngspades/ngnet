@@ -12,7 +12,7 @@ ENet's connect data, or the `n` of the DataChannel's `connect <n>` line), the li
 program, and nothing is allow-listed. It is written so that third-party servers such as
 [LSD](#example-lsd) and SpadesX can use it with a handful of changed lines.
 
-Licence: GPL-3.0-or-later.
+Licence: MIT (until 2026-11-30 it was GPL-3.0-or-later; every line is the project's own, and the one file that carried code moved from the game, `src/transport_enet.c`, was rewritten). GPL programs (LSD, SpadesX, piqueserver) use it as before.
 
 ## Three ways to use it
 

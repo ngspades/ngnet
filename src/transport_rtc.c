@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 ngspades contributors */
 /* The desktop's WebRTC transport (libdatachannel's C API), generalised from the
    game client's transport_rtc.c. The contract with the server is the browser's:
