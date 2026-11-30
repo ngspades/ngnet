@@ -212,8 +212,9 @@ LSD (pyspades derived, POSIX Makefile, Lua config) gets browser players and a si
 +CPPFLAGS=`pkg-config --cflags $(PKGCONF_MODULES)` -include ngnet/enet.h $(OPTS)
 ```
 
-(`LIBS` already takes `pkg-config --libs $(PKGCONF_MODULES)`; without pkg-config: `LDLIBS += -lngnet
--ldatachannel -ljuice -lusrsctp -lstdc++ -lcurl -lcrypto`, and `CFLAGS += -include ngnet/enet.h`.)
+(`LIBS` already takes `pkg-config --libs $(PKGCONF_MODULES)`, which brings Atyha, libsecp256k1 and libsodium
+along; without pkg-config: `LDLIBS += -lngnet -latyha_libdatachannel -latyha -lsecp256k1 -ldatachannel -ljuice
+-lusrsctp -lstdc++ -lcurl -lsodium -lcrypto`, and `CFLAGS += -include ngnet/enet.h`.)
 
 ```diff
 --- a/src/lua.c
@@ -233,7 +234,11 @@ ngnet_set("master", "https://master.shootanddestroy.obex.pw")
 ngnet_set("webrtc_port", 32888)
 ```
 
-or with no file change at all: `NGNET_WEBRTC=1 ./server`. Without it the server runs as before (one thread, its own
+or with no file change at all: `NGNET_WEBRTC=1 ./server`. Everything else is the environment's too, so the
+program's code never changes: browsers join the listed server by WebRTC direct as soon as WebRTC is on, and a
+match joined by a room code (no port forwarded) is `NGNET_WEBRTC=1 NGNET_JOIN_CODE=HK4M-7TRW
+NGNET_JOIN_PASSWORD=123 ./server` (`NGNET_UNLISTED=1` keeps it off the master's list, `NGNET_RELAYS` picks the
+relays). Every `ngnet_set` key has its `NGNET_<KEY>` variable. Without it the server runs as before (one thread, its own
 sockets, its classic announce only). Then: its `enet_host_create(addr, ...)` becomes the attached game host, its masterlist host (created with
 `NULL`) is sniffed for the name, mode, map and player count, its `peer->data`, `peer->address`,
 `peer->roundTripTime`, `enet_peer_send`, `enet_host_broadcast`, `enet_peer_disconnect(_now)` and
