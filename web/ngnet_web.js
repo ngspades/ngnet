@@ -16,7 +16,7 @@
 //   closes; binary is one game packet. Nothing here reads them.
 //
 // Link with: emcc ... --js-library web/ngnet_web.js --pre-js web/atyha.global.js
-// (a room join needs the global `Atyha`, the npm package atyha@0.1.0's
+// (a room join needs the global `Atyha`, the npm package atyha@0.2.0's
 // dist/atyha.global.js; a <script> tag before the program does as well)
 
 addToLibrary({

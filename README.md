@@ -149,7 +149,7 @@ transport_connect_endpoint(&(ngnet_endpoint_t){.address = "203.0.113.5", .webrtc
 none) and `bind_address`. The desktop WebRTC transport is libdatachannel's C API with Atyha's joiner on its worker
 thread; it cannot do WebRTC direct (the C API cannot set its own ICE credentials) and answers
 `NGNET_ERR_BAD_ENDPOINT`. The browser one is `src/transport_web.c` with `web/ngnet_web.js` and Atyha's browser
-bundle `web/atyha.global.js` (npm `atyha@0.1.0`, the global `Atyha`): link with
+bundle `web/atyha.global.js` (npm `atyha@0.2.0`, the global `Atyha`): link with
 `--js-library web/ngnet_web.js --pre-js web/atyha.global.js`, or load `atyha.global.js` with a `<script>` before
 the program. Errors are codes (`transport_error_code()`: a room adds `NGNET_ERR_WRONG_PASSWORD`,
 `NGNET_ERR_NO_RELAY`, `NGNET_ERR_CODE_NOT_FOUND`, `NGNET_ERR_SERVER_REFUSED` with the host's words) with an English
@@ -265,7 +265,7 @@ include/ngnet/   ngnet.h (server API, configuration)  enet.h (shim)  lua.h  conn
                  transport.h (client)  masterlist.h  p2p.h (join codes)
 src/             the library; internal.h is private
 web/ngnet_web.js the browser transport (Emscripten --js-library)
-web/atyha.global.js  Atyha's browser bundle (npm atyha@0.1.0, MIT): the global Atyha (--pre-js)
+web/atyha.global.js  Atyha's browser bundle (npm atyha@0.2.0, MIT): the global Atyha (--pre-js)
 deps/atyha/      Atyha (submodule): rooms by join code, its C library in c/
 tests/           ctest suite (docs in tests/CMakeLists.txt)
 ```
