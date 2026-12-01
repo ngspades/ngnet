@@ -11,6 +11,10 @@
 #ifndef NGNET_HOST_H
 #define NGNET_HOST_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 enum {
 	NGNET_LOG_INFO,
 	NGNET_LOG_WARN,
@@ -41,5 +45,9 @@ void ngnet_set_event(ngnet_event_fn fn);
 __attribute__((format(printf, 2, 3)))
 #endif
 void ngnet_event(const char* name, const char* fmt, ...);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

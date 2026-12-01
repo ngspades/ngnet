@@ -12,6 +12,12 @@ endfunction()
 
 ngnet_test(test_core)
 
+# the public headers from C++ (extern "C"): a header without the guard compiles, then fails to link
+add_executable(test_cxx_headers test_cxx_headers.cpp)
+target_include_directories(test_cxx_headers PRIVATE ${NGNET_TEST_INCLUDES})
+target_link_libraries(test_cxx_headers PRIVATE ngnet)
+add_test(NAME test_cxx_headers COMMAND test_cxx_headers)
+
 # a third-party server's view: the program's own ENet calls, with `-include ngnet/enet.h`
 add_executable(test_shim test_shim.c)
 target_include_directories(test_shim PRIVATE ${NGNET_TEST_INCLUDES} ${NGNET_ENET_INCLUDES})
