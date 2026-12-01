@@ -5,6 +5,10 @@
 
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* the join code's contract is Atyha's (deps/atyha, spec/atyha-v1.md section
    3): eight letters and digits of ABCDEFHJKMNPRTUVWXYZ34579 (none a reader
    could mistake), `XXXX - XXXX` to read out */
@@ -22,5 +26,9 @@ void p2p_code_display(const char* code, char* out, size_t size_out);
 /* a fresh code for this match, handed to the started server
    (--join-code) */
 const char* p2p_code_generate(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
