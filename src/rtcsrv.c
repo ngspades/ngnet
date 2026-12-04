@@ -223,7 +223,7 @@ static int save_cert(const char* path, X509* cert, EVP_PKEY* key)
 {
     char tmp[600];
     snprintf(tmp, sizeof tmp, "%s.%ld.tmp", path, (long) getpid());
-    FILE* f  = fopen(tmp, "w");
+    FILE* f  = ngnet_fopen_private(tmp); /* it holds the private key */
     int   ok = f != NULL && PEM_write_X509(f, cert) && PEM_write_PrivateKey(f, key, NULL, NULL, 0, NULL, NULL);
     if (f != NULL) {
         fclose(f);
@@ -779,6 +779,13 @@ conn_t* ngnet_rtc_test_peer(const char* ip, uint32_t connect_data)
         ev.connect(ev.user, &p->conn, connect_data);
     }
     return &p->conn;
+}
+
+/* the offer gate alone: 0 when a browser at ip would be let in */
+int ngnet_rtc_test_gate(const char* ip, const char** why)
+{
+    *why = NULL;
+    return ev.offer != NULL ? ev.offer(ev.user, ip, why) : 0;
 }
 
 void ngnet_rtc_test_message(conn_t* conn, uint8_t channel, const uint8_t* data, size_t len)

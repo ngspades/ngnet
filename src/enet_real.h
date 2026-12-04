@@ -19,4 +19,6 @@
 #undef enet_peer_reset
 #undef enet_peer_timeout
 #undef enet_peer_ping
+#undef enet_peer_ping_interval
+#undef enet_peer_throttle_configure
 #endif

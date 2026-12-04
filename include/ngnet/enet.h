@@ -67,6 +67,9 @@ void      ngnet_peer_reset(ENetPeer* peer);
 void      ngnet_peer_timeout(ENetPeer* peer, enet_uint32 timeoutLimit, enet_uint32 timeoutMinimum,
                              enet_uint32 timeoutMaximum);
 void      ngnet_peer_ping(ENetPeer* peer);
+void      ngnet_peer_ping_interval(ENetPeer* peer, enet_uint32 pingInterval);
+void      ngnet_peer_throttle_configure(ENetPeer* peer, enet_uint32 interval, enet_uint32 acceleration,
+                                        enet_uint32 deceleration);
 
 /* explicit attach, for a host the shim did not see being created (a program
    that makes its host before this header is included, or one that wants the
@@ -98,6 +101,8 @@ int ngnet_intercept(ENetHost* host, ENetEvent* event);
 #define enet_peer_reset           ngnet_peer_reset
 #define enet_peer_timeout         ngnet_peer_timeout
 #define enet_peer_ping            ngnet_peer_ping
+#define enet_peer_ping_interval   ngnet_peer_ping_interval
+#define enet_peer_throttle_configure ngnet_peer_throttle_configure
 #endif
 
 #endif

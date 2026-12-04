@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
@@ -101,6 +102,17 @@ static void test_server(void)
     CHECK(bpeer->state == ENET_PEER_STATE_CONNECTED);
     CHECK(((uint8_t*) &bpeer->address.host)[0] == 203 && ((uint8_t*) &bpeer->address.host)[3] == 9);
     bpeer->data = (void*) 0x1234; /* free for the program */
+    /* what a server reads of a peer is valid: empty lists, a receive time */
+    CHECK(enet_list_size(&bpeer->sentReliableCommands) == 0);
+    CHECK(enet_list_size(&bpeer->outgoingCommands) == 0);
+    CHECK(enet_list_size(&bpeer->acknowledgements) == 0);
+    CHECK(enet_list_size(&bpeer->dispatchedCommands) == 0);
+    CHECK(bpeer->lastReceiveTime != 0);
+    /* ENet's per-peer tuning is a no-op on a browser (it would queue a command on it) */
+    enet_peer_throttle_configure(bpeer, 1000, 2, 2);
+    enet_peer_ping_interval(bpeer, 500);
+    CHECK(enet_list_size(&bpeer->outgoingCommands) == 0);
+    bpeer->lastReceiveTime = 1;
 
     /* its packets come out as real ENetPackets */
     uint8_t hello[5] = {1, 2, 3, 4, 5};
@@ -110,6 +122,7 @@ static void test_server(void)
     CHECK(ev.packet->dataLength == 5 && !memcmp(ev.packet->data, hello, 5));
     CHECK(ev.packet->flags & ENET_PACKET_FLAG_RELIABLE);
     CHECK(ev.channelID == 0);
+    CHECK(bpeer->lastReceiveTime != 1); /* kept up to date */
     enet_packet_destroy(ev.packet);
     ngnet_rtc_test_message(bc, 1, hello, 3); /* unreliable channel: 1 ENet channel only, so channelID 0 */
     CHECK(pump_server(server, &ev, 100) > 0 && ev.type == ENET_EVENT_TYPE_RECEIVE);
@@ -162,6 +175,20 @@ static void test_server(void)
     /* the live player count counts both */
     CHECK(ngnet_eff_players() == 2);
 
+    /* the gate: the operator's max_players when set, else the host's peerCount (8 here) */
+    const char* why;
+    ngnet_set("max_players", "2");
+    CHECK(ngnet_rtc_test_gate("198.51.100.20", &why) != 0 && why != NULL);
+    ngnet_set("max_players", "0"); /* unset: the listed max is the classic 32, the gate is the host's 8 */
+    CHECK(ngnet_rtc_test_gate("198.51.100.20", &why) == 0);
+    ngnet_set("max_players", "8");
+
+    /* the key and the DTLS certificate hold private keys: 0600 */
+    struct stat st;
+    CHECK(ngnet_key_open()); /* made at the first announce; no master here */
+    CHECK(stat("/tmp/ngnet-shim-test.key", &st) == 0 && (st.st_mode & 0777) == 0600);
+    CHECK(stat("/tmp/ngnet-shim-test.pem", &st) == 0 && (st.st_mode & 0777) == 0600);
+
     /* timeouts are honoured: nothing happens, service returns 0 after about the time asked */
     uint64_t t0 = ms_now();
     CHECK(pump_server(server, &ev, 120) == 0);
@@ -201,10 +228,53 @@ static void test_server(void)
     remove("/tmp/ngnet-shim-test.pem");
 }
 
+/* the "server full" gate on a server with more players than a classic 32
+   (bots that are ENet peers count as players): unset, the gate is the host's
+   peerCount, not the listed max */
+static void test_gate(void)
+{
+    ngnet_set("webrtc", "1");
+    ngnet_set("master", "-");
+    ngnet_set("webrtc_port", "41893");
+    ngnet_set("max_players", "0"); /* unset: the listing shows the classic 32 */
+    ENetAddress addr;
+    addr.host = ENET_HOST_ANY;
+    addr.port = PORT + 2;
+    ENetHost* server = enet_host_create(&addr, 64, 1, 0, 0);
+    CHECK(server != NULL);
+    ENetEvent ev;
+    while (enet_host_service(server, &ev, 0) > 0) {
+    }
+    CHECK(ngnet_server_running());
+    CHECK(ngnet_eff_max_players() == 32);
+    char ip[32];
+    int  n = 0;
+    for (; n < 40; n++) {
+        snprintf(ip, sizeof ip, "198.51.100.%d", n + 1);
+        CHECK(ngnet_rtc_test_peer(ip, 3) != NULL);
+    }
+    const char* why;
+    CHECK(ngnet_rtc_test_gate("203.0.113.50", &why) == 0); /* 40 players, 64 slots */
+    for (; n < 64; n++) {
+        snprintf(ip, sizeof ip, "198.51.100.%d", n + 1);
+        CHECK(ngnet_rtc_test_peer(ip, 3) != NULL);
+    }
+    CHECK(ngnet_rtc_test_gate("203.0.113.50", &why) != 0 && why != NULL); /* every slot taken */
+    ngnet_set("max_players", "100"); /* set: the operator's limit wins */
+    CHECK(ngnet_rtc_test_gate("203.0.113.50", &why) == 0);
+    ngnet_set("max_players", "30");
+    CHECK(ngnet_rtc_test_gate("203.0.113.50", &why) != 0);
+    enet_host_destroy(server);
+    CHECK(!ngnet_server_running());
+    remove("/tmp/ngnet-shim-test.key");
+    remove("/tmp/ngnet-shim-test.pem");
+}
+
 int main(void)
 {
     enet_initialize();
     test_idle();
     test_server();
+    test_gate();
     DONE();
 }

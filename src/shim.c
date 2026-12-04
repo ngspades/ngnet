@@ -162,6 +162,21 @@ static void qdrop_slot(int slot)
     }
 }
 
+/* a zeroed ENetPeer's lists are not valid empty lists: a program that reads
+   one (enet_list_size(&peer->sentReliableCommands)) would follow NULL */
+static void peer_lists_init(ENetPeer* p)
+{
+    enet_list_clear(&p->acknowledgements);
+    enet_list_clear(&p->sentReliableCommands);
+#if ENET_VERSION >= ENET_VERSION_CREATE(1, 3, 18)
+    enet_list_clear(&p->outgoingSendReliableCommands); /* ENet 1.3.18 and enet6 */
+#else
+    enet_list_clear(&p->sentUnreliableCommands);
+#endif
+    enet_list_clear(&p->outgoingCommands);
+    enet_list_clear(&p->dispatchedCommands);
+}
+
 static void slot_free(int slot)
 {
     qdrop_slot(slot);
@@ -179,7 +194,16 @@ static int sh_offer(void* user, const char* ip, const char** reason)
         *reason = "server full";
         return 1;
     }
-    if (players_hook() >= ngnet_eff_max_players()) {
+    /* the operator's limit when one is set; else the host's own capacity, as
+       ENet refuses a connect only once every peer is taken. The program
+       enforces its own player limit after CONNECT, for browsers as for UDP
+       peers. (Not the listed max_players: on a server with bots as ENet
+       peers that counts the bots against a classic 32.) */
+    int limit = ngnet_set_max_players();
+    if (limit < 0) {
+        limit = attached != NULL ? (int) attached->peerCount : ngnet_eff_max_players();
+    }
+    if (players_hook() >= limit) {
         *reason = "server full";
         return 1;
     }
@@ -211,6 +235,8 @@ static void sh_connect(void* user, conn_t* conn, uint32_t data)
     p->outgoingPeerID = p->incomingPeerID;
     fill_address(p, conn);
     p->roundTripTime = 0;
+    peer_lists_init(p);
+    p->lastReceiveTime = p->lastSendTime = enet_time_get();
     bstate[slot]     = 1;
     bconn[slot]      = conn;
     conn->owner      = p;
@@ -489,6 +515,7 @@ static int browser_send(ENetPeer* peer, ENetPacket* packet)
         return -1;
     }
     int reliable = (packet->flags & ENET_PACKET_FLAG_RELIABLE) != 0;
+    peer->lastSendTime = enet_time_get();
     return conn_send(bconn[slot], reliable ? 0 : 1, packet->data, packet->dataLength, reliable) == 0 ? 0 : -1;
 }
 
@@ -601,6 +628,23 @@ void ngnet_peer_ping(ENetPeer* peer)
     }
 }
 
+/* ENet would queue a command on the browser's peer: the WebRTC link has
+   its own congestion control and keepalive */
+void ngnet_peer_throttle_configure(ENetPeer* peer, enet_uint32 interval, enet_uint32 acceleration,
+                                   enet_uint32 deceleration)
+{
+    if (!ngnet_peer_is_browser(peer)) {
+        enet_peer_throttle_configure(peer, interval, acceleration, deceleration);
+    }
+}
+
+void ngnet_peer_ping_interval(ENetPeer* peer, enet_uint32 interval)
+{
+    if (!ngnet_peer_is_browser(peer)) {
+        enet_peer_ping_interval(peer, interval);
+    }
+}
+
 /* ---- events ---- */
 
 static void refresh_rtt(void)
@@ -633,6 +677,9 @@ static int pop_event(ENetEvent* event)
         event->channelID = e->channel;
         event->packet    = e->packet;
         event->data      = e->data;
+        if (e->type == ENET_EVENT_TYPE_RECEIVE) {
+            event->peer->lastReceiveTime = enet_time_get(); /* a program's stall check reads it */
+        }
         if (e->type == ENET_EVENT_TYPE_DISCONNECT) {
             event->peer->state = ENET_PEER_STATE_DISCONNECTED;
             /* the peer stays readable until the program's next service call */

@@ -28,6 +28,7 @@ int ngnet_server_count_from(uint32_t key, const conn_t* except) { (void)key,(voi
 int ngnet_server_count(void) { return 0; }
 void ngnet_rtc_set_answer_hook(void (*fn)(const char*, const char*)) { (void)fn; }
 conn_t* ngnet_rtc_test_peer(const char* ip, uint32_t d) { (void)ip,(void)d; return NULL; }
+int ngnet_rtc_test_gate(const char* ip, const char** why) { (void)ip; *why = NULL; return 0; }
 void ngnet_rtc_test_message(conn_t* c, uint8_t ch, const uint8_t* d, size_t n) { (void)c,(void)ch,(void)d,(void)n; }
 void ngnet_rtc_test_close(conn_t* c) { (void)c; }
 size_t ngnet_rtc_test_sent(conn_t* c, uint8_t* o, size_t s, int* ch, int* t) { (void)c,(void)o,(void)s,(void)ch,(void)t; return (size_t)-1; }

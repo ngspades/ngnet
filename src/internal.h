@@ -5,6 +5,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include "ngnet/ngnet.h"
 
@@ -100,6 +101,8 @@ void ngnet_eff_map(char* out, size_t n);
 void ngnet_eff_mode(char* out, size_t n);
 void ngnet_eff_protocol(char* out, size_t n);
 int  ngnet_eff_max_players(void);
+/* the limit the operator set (max_players, or players_max in the info), -1 when none */
+int  ngnet_set_max_players(void);
 int  ngnet_eff_players(void);
 /* the HELLOINFO / announce info object, malloc'd */
 char* ngnet_build_info(void);
@@ -108,6 +111,9 @@ size_t ngnet_ice_list(ngnet_ice_t* out, size_t max);
 void   ngnet_players_hook(int (*fn)(void)); /* the shim's live player count */
 
 /* ---- signing ---- */
+/* a new file for a secret, created 0600 (open's mode: no chmod call, no window
+   where it is readable); NULL when it cannot be created */
+FILE* ngnet_fopen_private(const char* path);
 int         ngnet_key_open(void); /* loads or makes the key; 1 ok */
 void        ngnet_key_close(void);
 int         ngnet_b64(const unsigned char* in, size_t len, char* out, size_t size);
@@ -157,6 +163,7 @@ const char* ngnet_rtc_fingerprint(void);
 int  ngnet_rtc_active(void);
 /* test hook: a fake peer that never touches libdatachannel; returns the conn */
 conn_t* ngnet_rtc_test_peer(const char* ip, uint32_t connect_data);
+int     ngnet_rtc_test_gate(const char* ip, const char** why);
 void    ngnet_rtc_test_message(conn_t* conn, uint8_t channel, const uint8_t* data, size_t len);
 void    ngnet_rtc_test_close(conn_t* conn);
 size_t  ngnet_rtc_test_sent(conn_t* conn, uint8_t* out, size_t size, int* channel, int* text); /* pops one sent message */

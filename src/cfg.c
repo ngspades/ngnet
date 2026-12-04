@@ -374,6 +374,10 @@ void ngnet_eff_protocol(char* out, size_t n)
 {
     eff(out, n, g.protocol, g.info_protocol, g.sniffed.seen ? "0.75" : "", "", 16);
 }
+int ngnet_set_max_players(void)
+{
+    return g.max_players > 0 ? g.max_players : g.players_max >= 0 ? g.players_max : -1;
+}
 int ngnet_eff_max_players(void)
 {
     if (g.max_players > 0) {

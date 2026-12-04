@@ -36,7 +36,8 @@ cc server.o ... $(pkg-config --libs ngnet)
 `-include` puts macros after ENet's header that redirect `enet_host_create`, `enet_host_destroy`,
 `enet_host_service`, `enet_host_check_events`, `enet_host_broadcast`, `enet_host_flush`, `enet_host_connect`,
 `enet_peer_send`, `enet_peer_disconnect`, `enet_peer_disconnect_now`, `enet_peer_disconnect_later`,
-`enet_peer_reset`, `enet_peer_timeout` and `enet_peer_ping` to `ngnet_*` wrappers with the same signatures. The
+`enet_peer_reset`, `enet_peer_timeout`, `enet_peer_ping`, `enet_peer_ping_interval` and
+`enet_peer_throttle_configure` to `ngnet_*` wrappers with the same signatures. The
 program's ENet code is unchanged. What the wrappers add:
 
 - A host created **with a bind address** is the game server: the library **attaches** to it. It starts on the
@@ -82,7 +83,7 @@ int ngnet_set(const char* key, const char* value);   /* 0 ok, -1 unknown key */
 | `turn`, `turn_username`, `turn_credential` | | TURN relays for players behind symmetric NATs |
 | `name`, `map`, `mode` | from the classic announce, else `ngnet server` | clipped to 64, 32, 16 bytes on a UTF-8 boundary (the master refuses longer) |
 | `protocol` | `0.75` after a classic announce, else the master's default | any `[0-9A-Za-z._-]{1,16}` |
-| `max_players` | from the classic announce, else 32 | |
+| `max_players` | from the classic announce, else 32 | what the listing shows. Browsers are refused "server full" only when it is **set** (`ngnet_set` or the info's `players_max`) and every slot is taken; unset, the gate is the host's `peerCount`, as ENet's own, and the program applies its player limit after `CONNECT`. Bots that are ENet peers count as players |
 | `country` | | the master finds it from the address when absent |
 | `key_file` | empty: in memory | the Ed25519 identity on the master. Empty: a new key at every start (a new row id; the old row drops off within 90 s). A path: read from it, or made once and written there (kept in memory if it cannot be written) |
 | `cert_file` | empty: in memory | the DTLS certificate WebRTC needs. Empty: made at every start. A path: read from it, or made once and written there |
@@ -241,15 +242,22 @@ NGNET_JOIN_PASSWORD=123 ./server` (`NGNET_UNLISTED=1` keeps it off the master's 
 relays). Every `ngnet_set` key has its `NGNET_<KEY>` variable. Without it the server runs as before (one thread, its own
 sockets, its classic announce only). Then: its `enet_host_create(addr, ...)` becomes the attached game host, its masterlist host (created with
 `NULL`) is sniffed for the name, mode, map and player count, its `peer->data`, `peer->address`,
-`peer->roundTripTime`, `enet_peer_send`, `enet_host_broadcast`, `enet_peer_disconnect(_now)` and
+`peer->roundTripTime`, `peer->lastReceiveTime`/`lastSendTime`, the peer's (empty) command lists, `enet_peer_send`, `enet_host_broadcast`, `enet_peer_disconnect(_now)` and
 `enet_peer_reset` calls work on browser peers as on UDP ones. LSD installs its own `host->intercept` (it answers
 `HELLO` and `HELLOLAN`), so it keeps it; to answer the master's `HELLOINFO` probe as well, end its intercept with
 `return ngnet_intercept(host, event);` (the master falls back to probing over ENet when HELLOINFO is not
 answered). The whole of LSD was built against the shim and
 run on macOS with a local master: idle without the opt-in, and with `NGNET_WEBRTC=1` a real WebRTC client joined
-with connect data 3 and received the map. **LSD's Linux sandbox** (seccomp without `clone`/`pipe`, `pivot_root`
-without `/etc/ssl`) kills the process once the library starts threads: an opted-in LSD on Linux has to be built with
-`-DWITHOUT_SECCOMP -DWITHOUT_UNSHARE` until its sandbox allows them.
+with connect data 3 and received the map. **LSD on Linux.** Add
+`-D_GNU_SOURCE` next to `-include ngnet/enet.h` (the forced include pulls in system headers before LSD's files set
+their feature macros, and glibc then hides `clock_gettime`, `O_CLOEXEC`, `getopt`; macOS does not need it). LSD's
+sandbox can stay on: the library starts threads, never processes, so a seccomp filter needs `clone` with
+`CLONE_THREAD | CLONE_VM` in its flags (keep fork, vfork and `posix_spawn` out; let `clone3` fail with `ENOSYS`, glibc
+falls back to `clone`), `prctl(PR_SET_NAME)`, `exit`, `madvise`, `nanosleep`, `clock_nanosleep`, `sched_yield`,
+`sched_getaffinity`, `gettid`, `set_robust_list`, `rseq`, `pipe2`, `eventfd2`, `socketpair`, `getsockopt`, `shutdown`
+and `epoll_pwait`, and Landlock read access to `/etc/ssl/` (the CA bundle, for the HTTPS announce). The key and
+certificate files are created 0600 by `open` itself: no `chmod` call. (Measured on a live LSD with seccomp,
+Landlock and `no_new_privs` on, 100 bots and a browser in slot 35.)
 
 ## Documentation
 
