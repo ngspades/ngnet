@@ -2,10 +2,12 @@
 /* Copyright (c) 2026 ngspades contributors */
 /* The server's Ed25519 identity (in memory, or made once and kept in key_file) and the master's
    signed envelope {"key","body","sig"}. OpenSSL only. */
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -33,6 +35,19 @@ static EVP_PKEY* make_key(void)
     }
     EVP_PKEY_CTX_free(ctx);
     return k;
+}
+
+FILE* ngnet_fopen_private(const char* path)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return NULL;
+    }
+    FILE* f = fdopen(fd, "w");
+    if (f == NULL) {
+        close(fd);
+    }
+    return f;
 }
 
 /* the identity: in memory when path is empty (the default: a new key, so a
@@ -66,10 +81,7 @@ static EVP_PKEY* load_or_make(const char* path)
     /* written 0600, aside and renamed: two servers starting together never read half a key */
     char tmp[600];
     snprintf(tmp, sizeof tmp, "%s.%ld.tmp", path, (long) ngnet_unix_ms());
-    FILE* o = fopen(tmp, "w");
-    if (o != NULL) {
-        chmod(tmp, 0600);
-    }
+    FILE* o = ngnet_fopen_private(tmp);
     int ok = o != NULL && PEM_write_PrivateKey(o, k, NULL, NULL, 0, NULL, NULL);
     if (o != NULL) {
         fclose(o);
