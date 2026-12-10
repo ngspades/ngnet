@@ -261,7 +261,7 @@ Landlock and `no_new_privs` on, 100 bots and a browser in slot 35.)
 
 ## Documentation
 
-- **The manual**: <https://ngspades.github.io/ngnet/> (HTML and PDF), made from this file and `docs/` by `manual/` (`make -C manual site pdf`; `make -C manual publish` pushes it to the `gh-pages` branch).
+- **The manual**: <https://ngspades.github.io/ngnet/> (HTML and PDF), written in [`manual/`](manual/) (`make -C manual site pdf`; `make -C manual publish` pushes it to the `gh-pages` branch). This README is the short version; the manual explains the shim, the native API, the master client and the browser wire, and links the organization: the [game server](https://github.com/ngspades/server) that uses ngnet (its [manual](https://ngspades.github.io/server/)), the [protocol documentation](https://ngspades.github.io/protocol/), [Atyha](https://ngspades.github.io/atyha/) for the rooms, and the [master server](https://github.com/ngspades/master-server) itself.
 - [`docs/wire.md`](docs/wire.md): the DataChannel wire (labels, control lines, limits).
 - [`docs/master.md`](docs/master.md): how the library uses the master's API.
 - [`docs/porting.md`](docs/porting.md): old server and client symbols to the new ones.
