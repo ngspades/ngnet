@@ -1,6 +1,7 @@
-// The chapters, in reading order. `file` is chapters/<file>.typ (made by
-// tools/gen_docs.py from ../README.md and ../docs), also the HTML page's name;
-// `part` groups them in the navigation.
+// The chapters, in reading order. `file` is chapters/<file>.typ, also the
+// HTML page's name; `part` groups them in the navigation. The chapters are
+// written here; ../README.md and ../docs/ are the repository's shorter notes
+// behind them, linked from the chapters that draw on them.
 #let chapters = (
   (file: "01-overview", title: "What ngnet is", part: "Using ngnet"),
   (file: "02-shim", title: "The ENet shim", part: "Using ngnet"),
