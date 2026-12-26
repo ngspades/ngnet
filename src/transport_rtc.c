@@ -166,14 +166,20 @@ static void on_message(int id, const char* buffer, int size, void* ptr)
 	}
 }
 
-/* the local description once every candidate is in it (no trickle) */
+/* the local description once every candidate is in it (no trickle): it says so itself. This machine's own addresses
+   are in it at once, the public one only when a STUN server has answered, and behind a NAT the host needs that one.
+   When the wait is over (a STUN or TURN server that does not answer) what is there has to do */
 static const char* sdp_read(int pc, uint64_t wait)
 {
 	static char sdp[16384];
 	uint64_t until = now_ms() + wait;
-	while(now_ms() < until && !conn.stop) {
-		if(rtcGetLocalDescription(pc, sdp, sizeof(sdp)) > 0 && strstr(sdp, "\na=candidate"))
+	while(!conn.stop) {
+		int late = now_ms() >= until;
+		if(rtcGetLocalDescription(pc, sdp, sizeof(sdp)) > 0 && strstr(sdp, "\na=candidate") &&
+		   (late || strstr(sdp, "\na=end-of-candidates")))
 			return sdp;
+		if(late)
+			break;
 		ngnet_sleep_ms(50);
 	}
 	return NULL;
